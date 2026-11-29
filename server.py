@@ -568,6 +568,19 @@ def api_track():
                 attempt_started = time.perf_counter()
                 with s["lock"]:
                     s["jobs"][job_id].update(progress=f"Получаю аудио (попытка {attempt} из 3)…", updated=time.time())
+                cached_file = s["cache_dir"] / f"{track}_{album}.mp3"
+                if cached_file.exists() and cached_file.stat().st_size >= 4096:
+                    head = cached_file.read_bytes()[:4]
+                    if head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+                        # A preloaded track: answer instantly, no Yandex round-trip.
+                        with s["lock"]:
+                            s["jobs"][job_id].update(
+                                status="done", progress="Трек готов",
+                                result={"title": "Трек", "artist": "", "duration": 0, "cover": "",
+                                        "src": f"/api/audio/{track}_{album}.mp3", "id": f"{track}:{album}"},
+                                timings={"cache_hit": True, "attempt_total_ms": round((time.perf_counter() - attempt_started) * 1000)},
+                                updated=time.time())
+                        return
                 lookup_started = time.perf_counter()
                 tracks = client.tracks([f"{track}:{album}"])
                 lookup_ms = round((time.perf_counter() - lookup_started) * 1000)
