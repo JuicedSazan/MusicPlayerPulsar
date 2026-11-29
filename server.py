@@ -1,4 +1,4 @@
-"""Pulsar Web v1 — multi-user web backend.
+﻿"""Pulsar Web v1 — multi-user web backend.
 
 Each browser receives an opaque, HttpOnly session cookie. Yandex clients,
 authentication state, jobs and audio cache are isolated per session.
@@ -14,8 +14,9 @@ import time
 import uuid
 from pathlib import Path
 from urllib.parse import urlparse
+import urllib.request
 
-from flask import Flask, jsonify, request, send_from_directory, make_response, abort
+from flask import Flask, jsonify, request, Response, send_from_directory, make_response, abort, stream_with_context
 
 ROOT = Path(__file__).resolve().parent
 DATA_ROOT = Path(os.environ.get("PULSE_DATA_DIR", "/tmp/pulsar"))
@@ -596,14 +597,26 @@ def api_track():
                 if filename.exists() and (filename.stat().st_size < 4096 or filename.read_bytes()[:100].lstrip().lower().startswith((b"<html", b"<!doctype", b'{"error'))): filename.unlink(missing_ok=True)
                 cache_hit = filename.exists()
                 download_started = time.perf_counter()
-                if not cache_hit: full.download(str(filename), codec="mp3", bitrate_in_kbps=192)
+                direct_link = ""
+                if not cache_hit:
+                    # Only resolve the URL: the audio is streamed to the browser and
+                    # written to the cache while it plays.
+                    info = full.get_download_info(get_direct_links=True)
+                    chosen = None
+                    for candidate in info or []:
+                        if getattr(candidate, "codec", "") == "mp3" and int(getattr(candidate, "bitrate_in_kbps", 0) or 0) == 192:
+                            chosen = candidate
+                            break
+                    if chosen is None and info:
+                        chosen = info[0]
+                    direct_link = (chosen.get_direct_link() if chosen is not None else "") or ""
+                    if not direct_link:
+                        raise RuntimeError("Яндекс не выдал ссылку на аудио.")
                 download_ms = round((time.perf_counter() - download_started) * 1000)
-                if not filename.exists() or filename.stat().st_size < 4096:
-                    filename.unlink(missing_ok=True); raise RuntimeError("Скачанный аудиофайл пустой или слишком маленький.")
-                head = filename.read_bytes()[:4]
-                if not (head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0)):
-
-                    filename.unlink(missing_ok=True); raise RuntimeError("Яндекс вернул файл не в MP3-формате.")
+                if cache_hit:
+                    head = filename.read_bytes()[:4]
+                    if not (head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0)):
+                        filename.unlink(missing_ok=True); raise RuntimeError("Яндекс вернул файл не в MP3-формате.")
                 timings = {
                     "track_lookup_ms": lookup_ms,
                     "metadata_ms": metadata_ms,
@@ -614,7 +627,12 @@ def api_track():
                     "file_size_bytes": filename.stat().st_size,
                 }
                 with s["lock"]:
-                    s["jobs"][job_id].update(status="done", progress="Трек готов", result={"title": title, "artist": artist, "duration": duration, "cover": _cover_url(full), "src": f"/api/audio/{track}_{album}.mp3", "id": f"{track}:{album}"}, timings=timings, updated=time.time())
+                    s["jobs"][job_id].update(status="done", progress="Трек готов",
+                                             result={"title": title, "artist": artist, "duration": duration,
+                                                     "cover": _cover_url(full), "src": f"/api/audio/{track}_{album}.mp3",
+                                                     "id": f"{track}:{album}",
+                                                     "_direct": direct_link},
+                                             timings=timings, updated=time.time())
                 return
             except Exception as exc:
                 last_error = str(exc)
@@ -662,6 +680,70 @@ def api_track_wait():
             response.headers["Retry-After"] = "0.5"
             return response
         time.sleep(0.15)
+
+
+@app.get("/api/stream/<int:track_id>/<int:album_id>")
+def api_stream(track_id, album_id):
+    """Proxy the Yandex audio straight to the browser and fill the cache while it plays."""
+    s = state()
+    client = _get_client(s)
+    if not client:
+        return api_error("Сначала авторизуйся через «Войти в Яндекс».", 401)
+    filename = s["cache_dir"] / f"{track_id}_{album_id}.mp3"
+    if filename.exists() and filename.stat().st_size >= 4096:
+        return api_audio(filename.name)
+    try:
+        tracks = client.tracks([f"{track_id}:{album_id}"])
+        if not tracks:
+            return api_error("Яндекс не вернул этот трек.", 404)
+        full = tracks[0].fetch_track() if hasattr(tracks[0], "fetch_track") else tracks[0]
+        infos = full.get_download_info(get_direct_links=True) or []
+        chosen = next((candidate for candidate in infos
+                       if getattr(candidate, "codec", "") == "mp3"
+                       and int(getattr(candidate, "bitrate_in_kbps", 0) or 0) == 192), None) or (infos[0] if infos else None)
+        direct = chosen.get_direct_link() if chosen is not None else ""
+        if not direct:
+            return api_error("Яндекс не выдал ссылку на аудио.", 502)
+    except Exception as exc:  # noqa: BLE001
+        return api_error("Яндекс не отдал трек: " + str(exc)[:200], 502)
+
+    upstream = urllib.request.urlopen(urllib.request.Request(direct, headers={"User-Agent": "Mozilla/5.0"}), timeout=30)
+    cache_writer = None
+    try:
+        cache_writer = open(filename, "wb")
+    except Exception:
+        cache_writer = None
+
+    def generate():
+        try:
+            while True:
+                chunk = upstream.read(65536)
+                if not chunk:
+                    break
+                if cache_writer is not None:
+                    try:
+                        cache_writer.write(chunk)
+                    except Exception:
+                        pass
+                yield chunk
+        finally:
+            try:
+                upstream.close()
+            except Exception:
+                pass
+            if cache_writer is not None:
+                try:
+                    cache_writer.close()
+                except Exception:
+                    pass
+
+    response = make_response(Response(stream_with_context(generate()), mimetype="audio/mpeg"))
+    response.headers["Cache-Control"] = "private, max-age=3600"
+    response.headers["Accept-Ranges"] = "none"
+    length = upstream.headers.get("Content-Length")
+    if length:
+        response.headers["Content-Length"] = length
+    return response
 
 
 @app.get("/api/audio/<path:filename>")
