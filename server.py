@@ -84,7 +84,18 @@ def set_session_cookie(response):
         )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    # API answers are per-session and must never be cached; versioned static files
+    # (they carry ?v=...) can be cached for a year and the HTML is revalidated.
+    endpoint = request.endpoint or ""
+    path = request.path
+    if endpoint in ("static_files",) and path.startswith(("/cache/", "/api/")):
+        response.headers["Cache-Control"] = "no-store"
+    elif endpoint in ("static_files", "index") and path != "/":
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif endpoint == "index" or path == "/":
+        response.headers["Cache-Control"] = "no-cache"
+    else:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
 
 
@@ -611,13 +622,40 @@ def api_track_status():
     return jsonify({k: job.get(k) for k in ("status", "progress", "result", "error", "timings")})
 
 
+@app.get("/api/track-wait")
+def api_track_wait():
+    """Long-poll one job: return as soon as it is done (or after a short timeout)."""
+    job_id = request.args.get("id", "")
+    try:
+        timeout = min(float(request.args.get("timeout", "25")), 60.0)
+    except ValueError:
+        timeout = 25.0
+    s = state()
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        with s["lock"]:
+            job = s["jobs"].get(job_id)
+            snapshot = dict(job) if job else None
+        if snapshot is None:
+            return api_error("Задание не найдено. Попробуй добавить трек ещё раз.", 404)
+        if snapshot.get("status") in ("done", "error"):
+            return jsonify({key: snapshot.get(key)
+                            for key in ("status", "progress", "result", "error", "timings")})
+        if time.monotonic() >= deadline:
+            # Tell the client it may wait again, with a hint about the interval.
+            response = jsonify({key: snapshot.get(key) for key in ("status", "progress", "result", "error", "timings")})
+            response.headers["Retry-After"] = "1"
+            return response
+        time.sleep(0.15)
+
+
 @app.get("/api/audio/<path:filename>")
 def api_audio(filename):
     # Never accept nested paths or arbitrary file names.
     if not re.fullmatch(r"\d+_\d+\.mp3", filename): abort(404)
     s = state()
     response = make_response(send_from_directory(s["cache_dir"], filename, mimetype="audio/mpeg", conditional=True))
-    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Cache-Control"] = "private, max-age=3600"
     response.headers["Accept-Ranges"] = "bytes"
     return response
 
