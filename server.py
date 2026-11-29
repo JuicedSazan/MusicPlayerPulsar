@@ -291,6 +291,33 @@ def _valid_yandex_url(url):
         return False
 
 
+@app.get("/api/diag/egress")
+def api_diag_egress():
+    """Developer probe: how long requests to outside hosts take from this container."""
+    if os.environ.get("PULSAR_DIAG_EGRESS") != "1":
+        return api_error("Диагностический эндпоинт выключен.", 404)
+    import time as _time
+    targets = [
+        "https://oauth.yandex.ru/",
+        "https://music.yandex.ru/",
+        "https://api.music.yandex.net/",
+        "https://example.com/",
+        "https://api.github.com/",
+    ]
+    results = []
+    for target in targets:
+        started = _time.monotonic()
+        try:
+            request = urllib.request.Request(target, headers={"User-Agent": "Pulsar-diag"})
+            with urllib.request.urlopen(request, timeout=25) as response:
+                response.read(2048)
+                status = response.status
+        except Exception as exc:  # noqa: BLE001
+            status = type(exc).__name__ + ": " + str(exc)[:80]
+        results.append({"url": target, "ms": round((_time.monotonic() - started) * 1000), "status": status})
+    return jsonify({"ok": True, "results": results})
+
+
 @app.get("/health")
 def health():
     return jsonify({"ok": True, "service": "Pulsar Web"})
