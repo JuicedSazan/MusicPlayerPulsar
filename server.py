@@ -640,9 +640,11 @@ def api_track_wait():
     """Long-poll one job: return as soon as it is done (or after a short timeout)."""
     job_id = request.args.get("id", "")
     try:
-        timeout = min(float(request.args.get("timeout", "25")), 60.0)
+        # Short by design: the client just asks again. A long hold only makes the
+        # browser look stuck (it showed up as 25 s rows in DevTools).
+        timeout = max(0.2, min(float(request.args.get("timeout", "2.5")), 3.0))
     except ValueError:
-        timeout = 25.0
+        timeout = 2.5
     s = state()
     deadline = time.monotonic() + max(0.0, timeout)
     while True:
@@ -657,7 +659,7 @@ def api_track_wait():
         if time.monotonic() >= deadline:
             # Tell the client it may wait again, with a hint about the interval.
             response = jsonify({key: snapshot.get(key) for key in ("status", "progress", "result", "error", "timings")})
-            response.headers["Retry-After"] = "1"
+            response.headers["Retry-After"] = "0.5"
             return response
         time.sleep(0.15)
 
