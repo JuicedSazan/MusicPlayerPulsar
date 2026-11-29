@@ -156,6 +156,9 @@ async function downloadTrack(t, quiet=false){if(t.src)return t;if(t._loading)ret
 const trackId=t.track_id||(t.id&&/^\d+:\d+$/.test(String(t.id))?String(t.id).split(':')[0]:'');
 const albumId=t.album_id||(t.id&&/^\d+:\d+$/.test(String(t.id))?String(t.id).split(':')[1]:'');
 if(trackId&&albumId){t.track_id=trackId;t.album_id=albumId;t.src='/api/stream/'+trackId+'/'+albumId;return t}
+// No ids yet, but the public URL already contains them: stream from the URL so
+// playback does not wait for playlist metadata that Yandex answers slowly.
+if(t.url&&/\/album\/\d+\/track\/\d+/.test(String(t.url))){t.src='/api/stream-url?url='+encodeURIComponent(t.url);return t}
 t._loading=(async()=>{const started=performance.now();if(!quiet)msg('Загружаю аудио: '+t.title+'…');const d=await fetchJson('/api/track?url='+encodeURIComponent(t.url));let waits=0;let st=null;while(waits<80){st=await fetchJson('/api/track-wait?id='+encodeURIComponent(d.job_id)+'&timeout=2.5');if(st.status==='done'){Object.assign(t,st.result);console.info('[Pulse timing] track ready', {title:t.title,client_wait_ms:Math.round(performance.now()-started),waits:waits+1,...st.timings});return t}if(st.status==='error')throw Error(st.error||'Не удалось получить аудио');waits++;if(!quiet&&st.progress)msg(st.progress)}throw Error('Загрузка заняла слишком много времени. Попробуй ещё раз.')})();try{return await t._loading}finally{delete t._loading}}
 function preloadUpcoming(){
  // Warm the next tracks in parallel: the server runs the jobs concurrently and the

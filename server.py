@@ -709,6 +709,17 @@ def api_track_wait():
         time.sleep(0.15)
 
 
+@app.get("/api/stream-url")
+def api_stream_url():
+    """Stream a track given its public Yandex URL (no metadata lookup needed first)."""
+    url = request.args.get("url", "")
+    match = re.search(r"/album/(\d+)/track/(\d+)", url or "")
+    if not match:
+        return api_error("Не удалось понять ссылку на трек.", 400)
+    album_id, track_id = match.group(1), match.group(2)
+    return api_stream(int(track_id), int(album_id))
+
+
 @app.get("/api/stream/<int:track_id>/<int:album_id>")
 def api_stream(track_id, album_id):
     """Proxy the Yandex audio straight to the browser and fill the cache while it plays."""
