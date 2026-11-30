@@ -726,7 +726,11 @@ def api_stream(track_id, album_id):
     s = state()
     client = _get_client(s)
     if not client:
-        return api_error("Сначала авторизуйся через «Войти в Яндекс».", 401)
+        response = jsonify({"error": "Сессия Яндекса сброшена после обновления сервера. "
+                                     "Войди заново через «Войти в Яндекс».",
+                            "code": "needs_login"})
+        response.status_code = 401
+        return response
     filename = s["cache_dir"] / f"{track_id}_{album_id}.mp3"
     if filename.exists() and filename.stat().st_size >= 4096:
         return api_audio(filename.name)
