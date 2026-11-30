@@ -1,4 +1,4 @@
-﻿"""Pulsar Web v1 — multi-user web backend.
+"""Pulsar Web v1 — multi-user web backend.
 
 Each browser receives an opaque, HttpOnly session cookie. Yandex clients,
 authentication state, jobs and audio cache are isolated per session.
@@ -332,6 +332,28 @@ def _start_auth(s):
     threading.Thread(target=worker, daemon=True).start()
 
 
+_meta_cache = {}
+_meta_cache_lock = threading.Lock()
+
+
+def _cache_get(key):
+    """Return (hit, value) for a remembered Yandex answer."""
+    with _meta_cache_lock:
+        entry = _meta_cache.get(key)
+        if entry and time.time() - entry[0] < entry[1]:
+            return True, entry[2]
+    return False, None
+
+
+def _cache_put(key, value, ttl):
+    """Remember a Yandex answer for a moment, so a repeat request is instant."""
+    with _meta_cache_lock:
+        _meta_cache[key] = (time.time(), ttl, value)
+        if len(_meta_cache) > 200:
+            for old_key, _ in sorted(_meta_cache.items(), key=lambda item: item[1][0])[:50]:
+                _meta_cache.pop(old_key, None)
+
+
 def _get_client(s):
     with s["lock"]:
         return s["client"]
@@ -481,7 +503,9 @@ def api_playlist():
             item = _track_item(getattr(entry, "track", None) or entry)
             if item: items.append(item)
         if not items: raise RuntimeError("Плейлист найден, но треки получить не удалось.")
-        return jsonify({"title": getattr(playlist, "title", None) or "Плейлист Яндекс Музыки", "id": playlist_id, "tracks": items})
+        payload = {"title": getattr(playlist, "title", None) or "Плейлист Яндекс Музыки", "id": playlist_id, "tracks": items}
+        _cache_put(cache_key, payload, 180)
+        return jsonify(payload)
     except Exception as exc:
         return api_error("Не удалось загрузить плейлист: " + str(exc)[:350], 502)
 
@@ -491,10 +515,22 @@ def api_user_playlists():
     s = state()
     client = _get_client(s)
     if not client: return api_error("Сначала войди в Яндекс.", 401)
+    if request.args.get("refresh") != "1":
+        hit, cached = _cache_get("user-playlists")
+        if hit:
+            cached = dict(cached)
+            cached["cached"] = True
+            return jsonify(cached)
     try:
         started = time.perf_counter()
+        # The two calls are independent: run them together instead of one after another.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            playlists_future = pool.submit(client.users_playlists_list)
+            likes_future = pool.submit(client.users_likes_tracks)
+            playlists = playlists_future.result() or []
+            liked = likes_future.result()
         items = []
-        for playlist in (client.users_playlists_list() or []):
+        for playlist in playlists:
             uid = getattr(playlist, "uid", None)
             kind = getattr(playlist, "kind", None)
             if uid is None or kind is None: continue
@@ -505,13 +541,14 @@ def api_user_playlists():
                 "revision": getattr(playlist, "revision", None),
             })
         # The Likes collection is a special endpoint, not an ordinary user playlist.
-        liked = client.users_likes_tracks()
         liked_tracks = getattr(liked, "tracks", None) or []
         items.insert(0, {"id": "likes", "uid": "", "kind": "", "title": "Мне нравится",
                          "track_count": len(liked_tracks), "is_likes": True})
-        return jsonify({"playlists": items, "timings": {
+        payload = {"playlists": items, "timings": {
             "total_ms": round((time.perf_counter() - started) * 1000)
-        }})
+        }}
+        _cache_put("user-playlists", payload, 180)
+        return jsonify(payload)
     except Exception as exc:
         return api_error("Не удалось загрузить плейлисты Яндекс Музыки: " + str(exc)[:350], 502)
 
@@ -521,6 +558,11 @@ def api_user_playlist():
     s = state()
     client = _get_client(s)
     if not client: return api_error("Сначала войди в Яндекс.", 401)
+    cache_key = "user-playlist:" + request.full_path
+    if request.args.get("refresh") != "1":
+        hit, cached = _cache_get(cache_key)
+        if hit:
+            return jsonify(cached)
     playlist_id = request.args.get("id", "")
     diagnostics = {"playlist_fetch_seconds": 0.0, "serialization_seconds": 0.0}
     request_started = time.perf_counter()
@@ -557,8 +599,12 @@ def api_user_playlist():
         diagnostics["total_seconds"] = round(time.perf_counter() - request_started, 3)
         diagnostics["serialized_tracks"] = len(tracks)
         if not tracks:
-            return jsonify({"title": title, "tracks": [], "message": "В этом плейлисте пока нет доступных треков.", "diagnostics": diagnostics})
-        return jsonify({"title": title, "tracks": tracks, "diagnostics": diagnostics})
+            empty = {"title": title, "tracks": [], "message": "В этом плейлисте пока нет доступных треков.", "diagnostics": diagnostics}
+            _cache_put(cache_key, empty, 60)
+            return jsonify(empty)
+        payload = {"title": title, "tracks": tracks, "diagnostics": diagnostics}
+        _cache_put(cache_key, payload, 180)
+        return jsonify(payload)
     except Exception as exc:
         return api_error("Не удалось открыть плейлист: " + str(exc)[:350], 502)
 
@@ -567,6 +613,11 @@ def api_user_playlist():
 def api_my_wave():
     client = _get_client(state())
     if not client: return api_error("Сначала войди в Яндекс.", 401)
+    cache_key = "my-wave:" + (request.args.get("queue", "") or "")
+    if request.args.get("refresh") != "1":
+        hit, cached = _cache_get(cache_key)
+        if hit:
+            return jsonify(cached)
     try:
         # Rotor returns a finite batch. Pass already played track IDs to request
         # the next batch instead of restarting the same recommendation sequence.
@@ -583,7 +634,11 @@ def api_my_wave():
             if tr:
                 item = _track_item(tr)
                 if item: items.append(item)
-        return jsonify({"title": "Моя волна", "tracks": items, "batch_id": getattr(result, "batch_id", None)})
+        # Yandex needs seconds for this call, so remember the batch: pressing play
+        # again (or reopening the wave) is instant, and refresh=1 forces a new one.
+        payload = {"title": "Моя волна", "tracks": items, "batch_id": getattr(result, "batch_id", None)}
+        _cache_put("my-wave:" + (request.args.get("queue", "") or ""), payload, 120)
+        return jsonify(payload)
     except Exception as exc:
         return api_error("Не удалось получить «Мою волну»: " + str(exc)[:350], 502)
 
