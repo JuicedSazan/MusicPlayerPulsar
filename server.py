@@ -240,15 +240,23 @@ def _expand_playlist_tracks(client, raw, diagnostics=None):
 
 
 def _yandex_device_code(client_id, device_id):
-    """Ask Yandex for a device code with one small request (no library wrapper)."""
+    """Ask Yandex for a device code with one small request (no library wrapper).
+
+    `device_name` is mandatory for Yandex: without it the endpoint answers
+    400 Bad Request (that is what broke sign-in in an earlier build).
+    """
     import urllib.parse as _urlparse
-    body = _urlparse.urlencode({"client_id": client_id, "device_id": device_id}).encode()
+    body = _urlparse.urlencode({
+        "client_id": client_id,
+        "device_id": device_id,
+        "device_name": "YandexMusicAPI",
+    }).encode()
     request_obj = urllib.request.Request(
         "https://oauth.yandex.ru/device/code",
         data=body,
         method="POST",
         headers={"Content-Type": "application/x-www-form-urlencoded",
-                 "User-Agent": "Pulsar-Web/1.2.1"},
+                 "User-Agent": "YandexMusicAPI"},
     )
     started = time.perf_counter()
     with urllib.request.urlopen(request_obj, timeout=20) as response:
@@ -258,16 +266,23 @@ def _yandex_device_code(client_id, device_id):
 
 
 def _yandex_device_token(client_id, device_id, device_code, timeout_seconds=300):
-    """Poll Yandex for the token once the visitor confirms the code."""
+    """Poll Yandex for the token once the visitor confirms the code.
+
+    Yandex Music's device flow expects `grant_type=device_code` together with the
+    app's client_secret (exactly what yandex_music sends); the RFC 8628 long grant
+    type is rejected with "unsupported_grant_type".
+    """
     import urllib.parse as _urlparse
+    client_secret = os.environ.get("PULSAR_YANDEX_CLIENT_SECRET",
+                                   "53bc75238f0c4d08a118e51fe9203300")
     deadline = time.monotonic() + timeout_seconds
-    interval = 2.0
+    interval = 5.0
     while time.monotonic() < deadline:
         body = _urlparse.urlencode({
             "grant_type": "device_code",
-            "client_id": client_id,
-            "device_id": device_id,
             "code": device_code,
+            "client_id": client_id,
+            "client_secret": client_secret,
         }).encode()
         request_obj = urllib.request.Request(
             "https://oauth.yandex.ru/token", data=body, method="POST",
@@ -278,16 +293,18 @@ def _yandex_device_token(client_id, device_id, device_code, timeout_seconds=300)
                 payload = json.loads(response.read().decode("utf-8", "replace"))
             if payload.get("access_token"):
                 return payload
-            if payload.get("error") not in ("authorization_pending", "slow_down"):
-                raise RuntimeError(payload.get("error_description") or payload.get("error") or "отказ Яндекса")
-        except Exception as exc:  # noqa: BLE001
-            message = str(exc)
-            if "authorization_pending" in message or "slow_down" in message:
-                pass
-            else:
-                raise
+            error_code = str(payload.get("error") or "")
+            if error_code in ("authorization_pending", "slow_down"):
+                time.sleep(interval)
+                continue
+            raise RuntimeError(payload.get("error_description") or error_code or "отказ Яндекса")
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", "replace")
+            if "authorization_pending" in raw or "slow_down" in raw:
+                time.sleep(interval)
+                continue
+            raise RuntimeError(raw[:200] or ("HTTP " + str(exc.code)))
         time.sleep(interval)
-        interval = min(interval + 1.0, 6.0)
     raise RuntimeError("Время ожидания кода истекло — начни вход заново.")
 
 
@@ -323,6 +340,7 @@ def _start_auth(s):
                 s["client"] = client
                 s["auth"] = "ready"
                 s["auth_error"] = ""
+            _warm_caches(s)
         except Exception as exc:
             with s["lock"]:
                 if s["auth_generation"] != generation or s["auth"] != "pending":
@@ -352,6 +370,60 @@ def _cache_put(key, value, ttl):
         if len(_meta_cache) > 200:
             for old_key, _ in sorted(_meta_cache.items(), key=lambda item: item[1][0])[:50]:
                 _meta_cache.pop(old_key, None)
+
+
+def _warm_caches(s):
+    """Fetch the answers the player asks for first, while the visitor reads the page."""
+    def work():
+        client = _get_client(s)
+        if not client:
+            return
+        started = time.perf_counter()
+        try:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                playlists = pool.submit(client.users_playlists_list)
+                likes = pool.submit(client.users_likes_tracks)
+                wave = pool.submit(client.rotor_station_tracks, "user:onyourwave",
+                                   settings2=True, queue=None)
+                try:
+                    items = []
+                    for playlist in (playlists.result() or []):
+                        uid = getattr(playlist, "uid", None)
+                        kind = getattr(playlist, "kind", None)
+                        if uid is None or kind is None:
+                            continue
+                        items.append({
+                            "id": f"{uid}:{kind}", "uid": str(uid), "kind": str(kind),
+                            "title": getattr(playlist, "title", None) or "Плейлист",
+                            "track_count": int(getattr(playlist, "track_count", 0) or 0),
+                            "revision": getattr(playlist, "revision", None),
+                        })
+                    liked_tracks = getattr(likes.result(), "tracks", None) or []
+                    items.insert(0, {"id": "likes", "uid": "", "kind": "",
+                                     "title": "Мне нравится", "track_count": len(liked_tracks),
+                                     "is_likes": True})
+                    _cache_put("user-playlists", {"playlists": items, "timings": {"warmed": True}}, 180)
+                except Exception:
+                    pass
+                try:
+                    result = wave.result()
+                    tracks = []
+                    for entry in (getattr(result, "sequence", None) or []):
+                        tr = getattr(entry, "track", None)
+                        if tr:
+                            item = _track_item(tr)
+                            if item:
+                                tracks.append(item)
+                    _cache_put("my-wave:", {"title": "Моя волна", "tracks": tracks,
+                                            "batch_id": getattr(result, "batch_id", None)}, 120)
+                except Exception:
+                    pass
+                with s["lock"]:
+                    s["warm_ms"] = round((time.perf_counter() - started) * 1000)
+        except Exception:
+            pass
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 def _get_client(s):
