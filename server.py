@@ -239,6 +239,58 @@ def _expand_playlist_tracks(client, raw, diagnostics=None):
     return [track or entry for track, entry in zip(result, entries)]
 
 
+def _yandex_device_code(client_id, device_id):
+    """Ask Yandex for a device code with one small request (no library wrapper)."""
+    import urllib.parse as _urlparse
+    body = _urlparse.urlencode({"client_id": client_id, "device_id": device_id}).encode()
+    request_obj = urllib.request.Request(
+        "https://oauth.yandex.ru/device/code",
+        data=body,
+        method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded",
+                 "User-Agent": "Pulsar-Web/1.2.1"},
+    )
+    started = time.perf_counter()
+    with urllib.request.urlopen(request_obj, timeout=20) as response:
+        payload = json.loads(response.read().decode("utf-8", "replace"))
+    payload["_ms"] = round((time.perf_counter() - started) * 1000)
+    return payload
+
+
+def _yandex_device_token(client_id, device_id, device_code, timeout_seconds=300):
+    """Poll Yandex for the token once the visitor confirms the code."""
+    import urllib.parse as _urlparse
+    deadline = time.monotonic() + timeout_seconds
+    interval = 2.0
+    while time.monotonic() < deadline:
+        body = _urlparse.urlencode({
+            "grant_type": "device_code",
+            "client_id": client_id,
+            "device_id": device_id,
+            "code": device_code,
+        }).encode()
+        request_obj = urllib.request.Request(
+            "https://oauth.yandex.ru/token", data=body, method="POST",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        try:
+            with urllib.request.urlopen(request_obj, timeout=20) as response:
+                payload = json.loads(response.read().decode("utf-8", "replace"))
+            if payload.get("access_token"):
+                return payload
+            if payload.get("error") not in ("authorization_pending", "slow_down"):
+                raise RuntimeError(payload.get("error_description") or payload.get("error") or "отказ Яндекса")
+        except Exception as exc:  # noqa: BLE001
+            message = str(exc)
+            if "authorization_pending" in message or "slow_down" in message:
+                pass
+            else:
+                raise
+        time.sleep(interval)
+        interval = min(interval + 1.0, 6.0)
+    raise RuntimeError("Время ожидания кода истекло — начни вход заново.")
+
+
 def _start_auth(s):
     if Client is None:
         with s["lock"]:
@@ -249,20 +301,22 @@ def _start_auth(s):
             return
         s["auth_generation"] += 1
         generation = s["auth_generation"]
-        s.update(auth="pending", auth_url="", auth_code="", auth_error="", client=None)
-
-    def on_code(code):
-        with s["lock"]:
-            if s["auth_generation"] != generation or s["auth"] != "pending":
-                return
-            s["auth_url"] = code.verification_url
-            s["auth_code"] = code.user_code
+        s.update(auth="pending", auth_url="", auth_code="", auth_error="", client=None, auth_device_id="")
 
     def worker():
+        client_id = getattr(Client, "device_code_client_id", None) or "23cabbbdc6cd418abb4b39c32c41195d"
+        device_id = secrets.token_hex(16)
         try:
-            client = Client()
-            token = client.device_auth(on_code=on_code)
-            client = Client(token.access_token).init()
+            code_info = _yandex_device_code(client_id, device_id)
+            with s["lock"]:
+                if s["auth_generation"] != generation or s["auth"] != "pending":
+                    return
+                s["auth_url"] = code_info.get("verification_url") or "https://ya.ru/device"
+                s["auth_code"] = code_info.get("user_code") or ""
+                s["auth_device_id"] = device_id
+                s["auth_code_ms"] = code_info.get("_ms")
+            token_info = _yandex_device_token(client_id, device_id, code_info.get("device_code") or "")
+            client = Client(token_info["access_token"]).init()
             with s["lock"]:
                 if s["auth_generation"] != generation or s["auth"] != "pending":
                     return
@@ -343,7 +397,8 @@ def api_status():
         payload = {"auth": s["auth"], "auth_error": s["auth_error"]}
         # Device code is short-lived and is only useful while login is pending.
         if s["auth"] == "pending":
-            payload.update(auth_url=s["auth_url"], auth_code=s["auth_code"])
+            payload.update(auth_url=s["auth_url"], auth_code=s["auth_code"],
+                           auth_code_ms=s.get("auth_code_ms"))
         else:
             s["auth_url"] = ""
             s["auth_code"] = ""
