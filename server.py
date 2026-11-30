@@ -439,6 +439,36 @@ def _valid_yandex_url(url):
         return False
 
 
+@app.get("/api/diag/proxy")
+def api_diag_proxy():
+    """Developer probe: compare direct vs relayed access to Yandex from this container."""
+    if os.environ.get("PULSAR_DIAG_PROXY") != "1":
+        return api_error("Диагностический эндпоинт выключен.", 404)
+    target = "https://oauth.yandex.ru/device/code"
+    results = []
+
+    def measure(label, url):
+        started = time.monotonic()
+        try:
+            request_obj = urllib.request.Request(url, headers={"User-Agent": "Pulsar-diag"})
+            with urllib.request.urlopen(request_obj, timeout=20) as response:
+                response.read(2048)
+                status = response.status
+        except Exception as exc:  # noqa: BLE001
+            status = type(exc).__name__ + ": " + str(exc)[:90]
+        results.append({"relay": label, "ms": round((time.monotonic() - started) * 1000),
+                        "status": str(status)[:120]})
+
+    measure("direct", target)
+    # Well-known public relays that answer a URL without registration.
+    measure("allorigins", "https://api.allorigins.win/raw?url=" + urllib.parse.quote(target, safe=""))
+    measure("corsproxy.io", "https://corsproxy.io/?" + urllib.parse.quote(target, safe=""))
+    measure("codetabs", "https://api.codetabs.com/v1/proxy?quest=" + urllib.parse.quote(target, safe=""))
+    measure("thingproxy", "https://thingproxy.freeboard.io/fetch/" + target)
+    measure("r.jina.ai", "https://r.jina.ai/" + target)
+    return jsonify({"ok": True, "results": results})
+
+
 @app.get("/api/diag/egress")
 def api_diag_egress():
     """Developer probe: how long requests to outside hosts take from this container."""
