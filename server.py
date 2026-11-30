@@ -239,6 +239,66 @@ def _expand_playlist_tracks(client, raw, diagnostics=None):
     return [track or entry for track, entry in zip(result, entries)]
 
 
+_PROXY_URL = os.environ.get("PULSAR_PROXY_URL", "").rstrip("/")
+_PROXY_SECRET = os.environ.get("PULSAR_PROXY_SECRET", "")
+
+
+def _yandex_url(target):
+    """Route a Yandex URL through the Cloudflare proxy when it is configured."""
+    if not _PROXY_URL:
+        return target
+    return _PROXY_URL + "/" + target
+
+
+def _yandex_headers(extra=None):
+    headers = {"User-Agent": "YandexMusicAPI/2023.08.0"}
+    if _PROXY_URL and _PROXY_SECRET:
+        headers["X-Pulsar-Secret"] = _PROXY_SECRET
+    if extra:
+        headers.update(extra)
+    return headers
+
+
+def _yandex_client(token):
+    """Create a yandex_music client whose requests go through the proxy if configured."""
+    client = Client(token) if token else Client()
+    if not _PROXY_URL:
+        return client
+    try:
+        session = client.request.session
+    except Exception:
+        return client
+
+    class ProxySession(type(session)):
+        pass
+
+    original_request = session.request
+
+    def proxied(method, url, **kwargs):
+        if isinstance(url, str) and url.startswith("https://") and "yandex" in url:
+            url = _PROXY_URL + "/" + url
+            headers = dict(kwargs.get("headers") or {})
+            if _PROXY_SECRET:
+                headers["X-Pulsar-Secret"] = _PROXY_SECRET
+            kwargs["headers"] = headers
+        return original_request(method, url, **kwargs)
+
+    session.request = proxied
+    return client
+
+
+def _yandex_post(target, data, timeout=20):
+    """POST form data to Yandex (directly or through the proxy)."""
+    request_obj = urllib.request.Request(
+        _yandex_url(target),
+        data=data,
+        method="POST",
+        headers=_yandex_headers({"Content-Type": "application/x-www-form-urlencoded"}),
+    )
+    with urllib.request.urlopen(request_obj, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8", "replace"))
+
+
 def _yandex_device_code(client_id, device_id):
     """Ask Yandex for a device code with one small request (no library wrapper).
 
@@ -251,16 +311,8 @@ def _yandex_device_code(client_id, device_id):
         "device_id": device_id,
         "device_name": "YandexMusicAPI",
     }).encode()
-    request_obj = urllib.request.Request(
-        "https://oauth.yandex.ru/device/code",
-        data=body,
-        method="POST",
-        headers={"Content-Type": "application/x-www-form-urlencoded",
-                 "User-Agent": "YandexMusicAPI"},
-    )
     started = time.perf_counter()
-    with urllib.request.urlopen(request_obj, timeout=20) as response:
-        payload = json.loads(response.read().decode("utf-8", "replace"))
+    payload = _yandex_post("https://oauth.yandex.ru/device/code", body)
     payload["_ms"] = round((time.perf_counter() - started) * 1000)
     return payload
 
@@ -284,13 +336,8 @@ def _yandex_device_token(client_id, device_id, device_code, timeout_seconds=300)
             "client_id": client_id,
             "client_secret": client_secret,
         }).encode()
-        request_obj = urllib.request.Request(
-            "https://oauth.yandex.ru/token", data=body, method="POST",
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-        )
         try:
-            with urllib.request.urlopen(request_obj, timeout=20) as response:
-                payload = json.loads(response.read().decode("utf-8", "replace"))
+            payload = _yandex_post("https://oauth.yandex.ru/token", body)
             if payload.get("access_token"):
                 return payload
             error_code = str(payload.get("error") or "")
@@ -333,7 +380,7 @@ def _start_auth(s):
                 s["auth_device_id"] = device_id
                 s["auth_code_ms"] = code_info.get("_ms")
             token_info = _yandex_device_token(client_id, device_id, code_info.get("device_code") or "")
-            client = Client(token_info["access_token"]).init()
+            client = _yandex_client(token_info["access_token"]).init()
             with s["lock"]:
                 if s["auth_generation"] != generation or s["auth"] != "pending":
                     return
