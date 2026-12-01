@@ -23,6 +23,62 @@ render(o0)`,
 noise(octaves: 7, scaleX: audio(band: audioBand.low, min: 7, max: 22), scaleY: audio(band: audioBand.mid, min: 9, max: 31), speed: audio(band: audioBand.high, min: 0.08, max: 0.75))
   .bloom(intensity: audio(band: audioBand.low, min: 0.3, max: 0.9))
   .write(o0)
+`,
+
+ // v1.3 — ten audio-reactive scenes, all verified to compile against the CDN catalog.
+ 'nm-mandala': `search synth, filter
+mandala(rotation: audio(band: audioBand.low, min: 0, max: 1), symmetry: audio(band: audioBand.high, min: 6, max: 16), thickness: 0.35)
+  .bloom(intensity: audio(band: audioBand.mid, min: 0.25, max: 0.95))
+  .write(o0)
+render(o0)`,
+ 'nm-mandelbrot': `search synth, filter
+mandelbrot(zoomSpeed: audio(band: audioBand.low, min: 0.02, max: 0.45), rotation: audio(band: audioBand.mid, min: -1, max: 1), iterations: 120)
+  .bloom(intensity: 0.55)
+  .write(o0)
+render(o0)`,
+ 'nm-sacred': `search synth, filter
+sacredGeometry(rotation: audio(band: audioBand.low, min: 0, max: 1), pulseDepth: audio(band: audioBand.mid, min: 0.1, max: 0.9), speed: 0.6)
+  .bloom(intensity: 0.6)
+  .write(o0)
+render(o0)`,
+ 'nm-fluid': `search synth, filter
+navierStokes(speed: audio(band: audioBand.low, min: 0.2, max: 1.8), inputForce: audio(band: audioBand.mid, min: 0.4, max: 2.2), inputIntensity: 0.8)
+  .bloom(intensity: audio(band: audioBand.high, min: 0.25, max: 0.85))
+  .write(o0)
+render(o0)`,
+ 'nm-cells': `search synth, filter
+cellularAutomata(speed: audio(band: audioBand.mid, min: 0.2, max: 1.6), smoothing: 0.35)
+  .bloom(intensity: audio(band: audioBand.low, min: 0.2, max: 0.9))
+  .write(o0)
+render(o0)`,
+ 'nm-spectrum': `search synth, filter
+spectrum(gain: audio(band: audioBand.vol, min: 0.8, max: 2.6), thickness: 2)
+  .bloom(intensity: 0.5)
+  .write(o0)
+render(o0)`,
+ 'nm-tunnel': `search synth, filter
+noise(octaves: 4, scaleX: 40, scaleY: 40, speed: audio(band: audioBand.mid, min: 0.4, max: 2.4))
+  .tunnel(scale: audio(band: audioBand.low, min: -0.6, max: 1.2), rotation: audio(band: audioBand.high, min: -1.2, max: 1.2))
+  .bloom(intensity: 0.7)
+  .write(o0)
+render(o0)`,
+ 'nm-warp': `search synth, filter
+perlin(scale: 6, octaves: 4, speed: audio(band: audioBand.low, min: 0.2, max: 1.6))
+  .warp(strength: audio(band: audioBand.mid, min: 0.05, max: 0.55), speed: audio(band: audioBand.high, min: 0.2, max: 1.8))
+  .bloom(intensity: 0.45)
+  .write(o0)
+render(o0)`,
+ 'nm-echo': `search synth, filter
+noise(octaves: 6, scaleX: audio(band: audioBand.low, min: 18, max: 70), scaleY: audio(band: audioBand.mid, min: 18, max: 70), speed: audio(band: audioBand.high, min: 0.3, max: 2.2))
+  .feedback(intensity: audio(band: audioBand.low, min: 0.4, max: 0.92), aberration: audio(band: audioBand.high, min: 0, max: 0.02))
+  .bloom(intensity: 0.6)
+  .write(o0)
+render(o0)`,
+ 'nm-lens': `search synth, filter
+mandala(rotation: audio(band: audioBand.low, min: 0, max: 1), layers: 3)
+  .chromaticAberration(aberration: audio(band: audioBand.high, min: 0.0, max: 0.03))
+  .bloom(intensity: 0.7)
+  .write(o0)
 render(o0)`
 };
 function describeError(err){if(err==null)return 'неизвестная ошибка';if(typeof err==='string')return err;if(err.message)return err.message;try{return JSON.stringify(err)}catch{return String(err)}}
@@ -128,7 +184,10 @@ async function startNoisemaker(mode,width,height){
   // Stop the previous preset before any loading/compilation, so failed switches never leave the old image running.
   try{nmRenderer.stop?.()}catch{};nmMode='';
   const dsl=nmPrograms[mode]; if(!dsl)throw new Error('Неизвестный пресет Noisemaker: '+mode);
-  const needed=mode==='noisemaker-tunnel' ? ['synth/noise','filter/tunnel','filter/bloom'] : mode==='noisemaker-nebula' ? ['synth/noise','filter/bloom'] : ['synth/noise','filter/bloom'];
+  // Ask the engine which effects the program needs: new scenes only add a DSL string.
+  const extract=mod.extractEffectNamesFromDsl;
+  const needed=extract?extract(dsl.replace(/\/\/.*$/gm,''),nmRenderer.manifest).map(e=>e.effectId)
+    : (mode==='noisemaker-tunnel' ? ['synth/noise','filter/tunnel','filter/bloom'] : ['synth/noise','filter/bloom']);
   try{await nmRenderer.loadEffects(needed);}catch(e){try{nmRenderer.stop?.()}catch{};throw new Error(`Этап 4/5: не удалось загрузить эффекты (${needed.join(', ')}): ${describeError(e)}`)}
   try{nmRenderer.stop?.();nmMode='';await nmRenderer.compile(dsl);}catch(e){try{nmRenderer.stop?.()}catch{};nmMode='';throw new Error(`Этап 5/5: ошибка компиляции шейдера «${mode}»: ${describeError(e)}`)}
   nmRenderer.start();nmMode=mode;
@@ -207,6 +266,6 @@ async function update(payload){
  finally{loading=false;}
 }
 async function prepare(payload,presetId){if(!presetId?.startsWith('butterchurn-'))return; if(loading)return;loading=true;try{await startButterchurn({...payload,presetId})}catch(e){bcLoadError=e;setError('Предварительная подготовка Butterchurn: '+(e?.message||e),e)}finally{loading=false}}
-function stopIfInactive(mode){if(!String(mode).startsWith('butterchurn-')&& !String(mode).startsWith('noisemaker-')){try{nmRenderer?.stop?.()}catch{};nmMode='';}}
+function stopIfInactive(mode){if(!String(mode).startsWith('butterchurn-')&& !String(mode).startsWith('noisemaker-')&& !String(mode).startsWith('nm-')){try{nmRenderer?.stop?.()}catch{};nmMode='';}}
 function select(mode){selected=mode;lastError='';if(mode.startsWith('butterchurn-')){loadButterchurnPreset(mode).then(()=>{const h=$('vizHint');if(h&&selected===mode)h.textContent='Визуализатор готов к работе'}).catch(e=>setError('Не удалось заранее загрузить MilkDrop-пресет: '+describeError(e),e))}if(mode.startsWith('butterchurn-'))bcLoadError=null;if(mode.startsWith('butterchurn-')||mode.startsWith('noisemaker-')){const hint=$('vizHint');if(hint&&!lastError)hint.textContent='Загружаю визуализатор…';}else{try{nmRenderer?.stop?.()}catch{};nmMode='';}}
 window.PulsarEngines={select,update,prepare,stopIfInactive,getStatus:()=>({butterchurn:!!bcInstance,butterchurnStage:bcStage,butterchurnError:bcLoadError?{name:bcLoadError.name,message:bcLoadError.message,stack:bcLoadError.stack}:null,noisemaker:!!nmRenderer,noisemakerMode:nmMode,noisemakerBackend:nmBackend,lastError,canvasSize:{butterchurn:bcCanvas?`${bcCanvas.width}x${bcCanvas.height}`:null,noisemaker:nmCanvas?`${nmCanvas.width}x${nmCanvas.height}`:null},webgl2:checkWebGL2()})};
