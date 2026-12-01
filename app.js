@@ -244,7 +244,23 @@ function stepViz(delta){
  if(!list.length)return;
  let i=list.findIndex(v=>v.id===previewViz);i=(i+delta+list.length)%list.length;previewViz=list[i].id;commitViz();choosingViz=true;updateVizUI();
 }
-function stepViz(delta){let i=vizModes.findIndex(v=>v.id===previewViz);i=(i+delta+vizModes.length)%vizModes.length;previewViz=vizModes[i].id;commitViz();choosingViz=true;updateVizUI()}
+function updateVizUI(){
+ const v=vizModes.find(x=>x.id===previewViz)||vizModes[0];
+ document.querySelectorAll('.viz-option').forEach(b=>{const active=b.dataset.viz===selectedViz;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active))});
+ const engineScene=previewViz.startsWith('butterchurn-')||previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-');
+ document.body.classList.toggle('viz-mode',previewViz!=='vinyl');
+ document.body.classList.toggle('engine-viz',engineScene);
+ document.body.classList.toggle('noisemaker-mode',previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-'));
+ if(window.PulsarEngines)window.PulsarEngines.select(previewViz);
+ if($('vizTitle'))$('vizTitle').textContent=v.name;
+ if($('vizTitleChip'))$('vizTitleChip').hidden=previewViz==='vinyl';
+ if($('changeViz')){$('changeViz').setAttribute('aria-expanded',String(choosingViz));$('changeViz').textContent=choosingViz?'Закрыть список':'✦　Сменить визуализатор'}
+ if($('vizPicker'))$('vizPicker').hidden=!choosingViz;
+ if($('vizPrev'))$('vizPrev').hidden=!choosingViz;
+ if($('vizNext'))$('vizNext').hidden=!choosingViz;
+ if($('vizHint'))$('vizHint').textContent='Активный режим: '+v.name;
+}
+
 $('changeViz').onclick=()=>{if(!choosingViz)previewViz=selectedViz;choosingViz=!choosingViz;updateVizUI()};$('vizPrev').onclick=()=>{stepViz(-1);commitViz()};$('vizNext').onclick=()=>{stepViz(1);commitViz()};function commitViz(){selectedViz=previewViz;localStorage.setItem('pulsarViz',selectedViz);choosingViz=false;updateVizUI();if(selectedViz.startsWith('butterchurn-')){setupAnalyser();const stage=$('engineViz').parentElement.getBoundingClientRect();window.PulsarEngines?.prepare?.({ctx,source,analyser,width:stage.width,height:stage.height},selectedViz)}msg('Визуализатор «'+currentViz().name+'» выбран.','success')}
 renderVizOptions();$('vizFullscreen').onclick=async()=>{const stage=$('visualStage');try{if(document.fullscreenElement===stage)await document.exitFullscreen();else await stage.requestFullscreen({navigationUI:'hide'})}catch(e){msg('Не удалось включить полноэкранный режим: '+e.message,'error')}};function syncVizFullscreen(){const active=document.fullscreenElement===$('visualStage');document.body.classList.toggle('viz-fullscreen',active);$('vizFullscreen').textContent=active?'×':'⛶';$('vizFullscreen').title=active?'Выйти из полноэкранного режима':'На весь экран';$('vizFullscreen').setAttribute('aria-label',$('vizFullscreen').title);requestAnimationFrame(()=>{const c=$('viz');if(c){c.width=0;c.height=0}})}document.addEventListener('fullscreenchange',syncVizFullscreen);window.addEventListener('keydown',e=>{if(!choosingViz)return;if(e.key==='ArrowLeft')stepViz(-1);if(e.key==='ArrowRight')stepViz(1);if(e.key==='Escape'){choosingViz=false;previewViz=selectedViz;updateVizUI()}});window.addEventListener('resize',()=>{const c=$('viz');if(c){c.width=0;c.height=0}});updateVizUI();draw();
 
