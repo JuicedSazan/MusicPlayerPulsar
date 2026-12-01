@@ -89,8 +89,13 @@ function resizeCanvas(canvas,w,h){const dpr=Math.min(devicePixelRatio||1,1.6);co
 async function loadButterchurn(){
  bcStage='1/6: проверка локальной библиотеки';
  if(bcModule)return bcModule;
- // Butterchurn 3 is an ES module with bundled eel-wasm support.
- // Its EEL runtime compiles native MilkDrop equations asynchronously.
+ // The app shell imports the runtime as a module default, but the preload call
+ // (commitViz) can run before that import is resolved - so wait for the import
+ // instead of failing with "не найден".
+ if(butterchurn && typeof butterchurn.then==='function'){
+  bcStage='1/6: ожидание загрузки модуля Butterchurn';
+  butterchurn=await butterchurn;
+ }
  const candidate=butterchurn?.default||butterchurn;
  if(!candidate?.createVisualizer){
   throw new Error('Локальный Butterchurn 3 не найден или не экспортирует createVisualizer(). Проверь vendor/butterchurn/butterchurn.min.js.');
@@ -114,7 +119,8 @@ async function loadMilkdropIndex(){
 async function loadMilkdropPreset(id){
  if(bcPresetCache.has(id))return bcPresetCache.get(id);
  const index=await loadMilkdropIndex();
- const entry=(index.presets||[]).find(item=>item.id===id);
+ const key=String(id).replace(/^md-/,'');
+ const entry=(index.presets||[]).find(item=>item.id===id||item.id===key);
  if(!entry)throw new Error('Неизвестный MilkDrop-пресет: '+id);
  const response=await fetch('./presets/milkdrop/'+entry.file,{cache:'force-cache'});
  if(!response.ok)throw new Error('Не удалось загрузить пресет '+entry.title+' ('+response.status+').');
