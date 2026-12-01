@@ -5,6 +5,7 @@ const PRESET_MANIFEST_URL = './presets/butterchurn/manifest.json';
 const $ = id => document.getElementById(id);
 let selected = 'vinyl', bcModule = null, bcLoadPromise = null, bcInstance = null, bcCanvas = null, bcSensitivityGain = null, bcPresetCache = new Map(), bcActivePreset = '', bcManifest = null;
 let nmModule = null, nmRenderer = null, nmCanvas = null, nmMode = '', nmAudioState = null, loading = false, loadPromise = null, nmBackend = 'WebGL 2';
+const isNoisemakerScene = mode => String(mode || '').startsWith('noisemaker-') || String(mode || '').startsWith('nm-');
 let lastError = '', lastWidth = 0, lastHeight = 0, bcLoadError = null, bcStage = 'ожидание';
 const nmPrograms = {
  'noisemaker-flow': `search synth, filter
@@ -250,11 +251,11 @@ function drawNoisemakerVisual(mode, payload){
  }
 }
 async function update(payload){
- if(!selected||selected==='vinyl'||(!selected.startsWith('noisemaker-')&&!selected.startsWith('butterchurn-')))return;
+ if(!selected||selected==='vinyl'||(!isNoisemakerScene(selected)&&!selected.startsWith('butterchurn-')))return;
  const {ctx,source,analyser,width,height}=payload;
  if(loading)return;loading=true;
  try{
-  if(selected.startsWith('noisemaker-')){
+  if(isNoisemakerScene(selected)){
    if(!width||!height)throw new Error(`Этап 1/5: размер сцены ${width}×${height}; проверь CSS контейнера визуализатора.`);
    if(!nmRenderer||!nmAudioState||nmMode!==selected) await startNoisemaker(selected,width,height);
    updateAudio(payload);
@@ -266,6 +267,6 @@ async function update(payload){
  finally{loading=false;}
 }
 async function prepare(payload,presetId){if(!presetId?.startsWith('butterchurn-'))return; if(loading)return;loading=true;try{await startButterchurn({...payload,presetId})}catch(e){bcLoadError=e;setError('Предварительная подготовка Butterchurn: '+(e?.message||e),e)}finally{loading=false}}
-function stopIfInactive(mode){if(!String(mode).startsWith('butterchurn-')&& !String(mode).startsWith('noisemaker-')&& !String(mode).startsWith('nm-')){try{nmRenderer?.stop?.()}catch{};nmMode='';}}
-function select(mode){selected=mode;lastError='';if(mode.startsWith('butterchurn-')){loadButterchurnPreset(mode).then(()=>{const h=$('vizHint');if(h&&selected===mode)h.textContent='Визуализатор готов к работе'}).catch(e=>setError('Не удалось заранее загрузить MilkDrop-пресет: '+describeError(e),e))}if(mode.startsWith('butterchurn-'))bcLoadError=null;if(mode.startsWith('butterchurn-')||mode.startsWith('noisemaker-')){const hint=$('vizHint');if(hint&&!lastError)hint.textContent='Загружаю визуализатор…';}else{try{nmRenderer?.stop?.()}catch{};nmMode='';}}
+function stopIfInactive(mode){if(!String(mode).startsWith('butterchurn-')&&!isNoisemakerScene(mode)){try{nmRenderer?.stop?.()}catch{};nmMode='';}}
+function select(mode){selected=mode;lastError='';if(mode.startsWith('butterchurn-')){loadButterchurnPreset(mode).then(()=>{const h=$('vizHint');if(h&&selected===mode)h.textContent='Визуализатор готов к работе'}).catch(e=>setError('Не удалось заранее загрузить MilkDrop-пресет: '+describeError(e),e))}if(mode.startsWith('butterchurn-'))bcLoadError=null;if(mode.startsWith('butterchurn-')||isNoisemakerScene(mode)){const hint=$('vizHint');if(hint&&!lastError)hint.textContent='Загружаю визуализатор…';}else{try{nmRenderer?.stop?.()}catch{};nmMode='';}}
 window.PulsarEngines={select,update,prepare,stopIfInactive,getStatus:()=>({butterchurn:!!bcInstance,butterchurnStage:bcStage,butterchurnError:bcLoadError?{name:bcLoadError.name,message:bcLoadError.message,stack:bcLoadError.stack}:null,noisemaker:!!nmRenderer,noisemakerMode:nmMode,noisemakerBackend:nmBackend,lastError,canvasSize:{butterchurn:bcCanvas?`${bcCanvas.width}x${bcCanvas.height}`:null,noisemaker:nmCanvas?`${nmCanvas.width}x${nmCanvas.height}`:null},webgl2:checkWebGL2()})};
