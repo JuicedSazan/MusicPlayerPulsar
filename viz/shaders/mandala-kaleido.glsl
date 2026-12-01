@@ -1,15 +1,18 @@
 // Kaleidoscope mandala: symmetry and rotation driven by audio.
 void mainImage(out vec4 fragColor, in vec2 fragCoord){
   vec2 p = (fragCoord - 0.5 * iResolution.xy) / iResolution.y;
-  float a = atan(p.y, p.x);
   float r = length(p);
+  float a = atan(p.y, p.x);
   float sectors = 6.0 + floor(iAudio.z * 8.0);
-  a = mod(a, 6.28318 / sectors);
+  float seg = 6.28318 / sectors;
+  a = mod(a, seg);
+  if (a > seg * 0.5) a = seg - a;
   vec2 q = vec2(cos(a), sin(a)) * r;
   float t = iTime * 0.4 + iAudio.x;
-  float rings = sin(r * 28.0 - t * 3.0) * 0.5 + 0.5;
-  float petals = sin(atan(q.y, q.x) * sectors + t * 2.0) * 0.5 + 0.5;
-  vec3 col = mix(vec3(0.05, 0.02, 0.15), vec3(1.0, 0.75, 0.2), rings * petals);
-  col *= smoothstep(0.9, 0.1, r) * (0.4 + iAudio.w);
+  float rings = 0.5 + 0.5 * sin(r * 26.0 - t * 3.0);
+  float petals = 0.5 + 0.5 * sin(q.x * 14.0 + t * 2.0 + r * 8.0);
+  vec3 col = mix(vec3(0.08, 0.03, 0.22), vec3(1.0, 0.78, 0.25), rings * petals);
+  col += vec3(0.35, 0.15, 0.85) * smoothstep(0.55, 0.0, r) * (0.3 + iAudio.w);
+  col *= 0.65 + 0.65 * smoothstep(1.05, 0.15, r);
   fragColor = vec4(col, 1.0);
 }

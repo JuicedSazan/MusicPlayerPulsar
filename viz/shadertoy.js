@@ -70,7 +70,7 @@ void main(){ gl_Position = vec4(aPos, 0.0, 1.0); }`;
 
   function ensureGl(canvas) {
     if (gl && gl.canvas === canvas) return true;
-    const ctx = canvas.getContext('webgl2');
+    const ctx = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false });
     if (!ctx) return false;
     gl = ctx;
     quad = gl.createBuffer();

@@ -542,3 +542,7 @@ body[data-theme="dark"] .viz-cat.active{background:#1c3554;border-color:#398cff;
 .viz-filter{width:100%;margin-bottom:6px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font-size:11px}
 .viz-filter:focus{outline:none;border-color:#398cff}
 body[data-theme="dark"] .viz-filter{background:#1a2a41;border-color:#355273;color:#d7e6fa}
+
+/* v1.3 — Shadertoy-сцены рисуются в #customViz, как и Noisemaker */
+body.engine-viz.shader-mode #engineViz{display:none!important}
+body.engine-viz.shader-mode #customViz{display:block}

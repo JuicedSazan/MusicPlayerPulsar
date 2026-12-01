@@ -292,6 +292,7 @@ function updateVizUI(){
  document.body.classList.toggle('viz-mode',previewViz!=='vinyl');
  document.body.classList.toggle('engine-viz',engineScene);
  document.body.classList.toggle('noisemaker-mode',previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-'));
+ document.body.classList.toggle('shader-mode',previewViz.startsWith('st-'));
  if(window.PulsarEngines)window.PulsarEngines.select(previewViz);
  if($('vizTitle'))$('vizTitle').textContent=v.name;
  if($('vizTitleChip'))$('vizTitleChip').hidden=previewViz==='vinyl';
