@@ -1,4 +1,4 @@
-﻿const $=id=>document.getElementById(id);
+const $=id=>document.getElementById(id);
 const audio=$('audio'); let queue=[], current=-1, ctx=null, analyser=null, source=null, data=null, waveData=null, raf=0, adding=false, searchTimer=null, preloading=new Set(), playlists=[], yandexPlaylists=[], yandexPlaylistsLoaded=false, yandexPlaylistsBusy=false, mode='collection', waveHistory=[], waveBatchId=null, waveLoading=false, recentHistory=[], queueView='queue', restoredState=false, shuffleEnabled=false, shuffleOriginalOrder=null, shufflePlayed=null;
 const fmt=s=>{s=Math.floor((s||0)/1000);return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`};
 function msg(t,type='info'){const el=$('message');el.textContent=t;el.dataset.type=type}
