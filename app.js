@@ -1,4 +1,4 @@
-const $=id=>document.getElementById(id);
+﻿const $=id=>document.getElementById(id);
 const audio=$('audio'); let queue=[], current=-1, ctx=null, analyser=null, source=null, data=null, waveData=null, raf=0, adding=false, searchTimer=null, preloading=new Set(), playlists=[], yandexPlaylists=[], yandexPlaylistsLoaded=false, yandexPlaylistsBusy=false, mode='collection', waveHistory=[], waveBatchId=null, waveLoading=false, recentHistory=[], queueView='queue', restoredState=false, shuffleEnabled=false, shuffleOriginalOrder=null, shufflePlayed=null;
 const fmt=s=>{s=Math.floor((s||0)/1000);return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`};
 function msg(t,type='info'){const el=$('message');el.textContent=t;el.dataset.type=type}
@@ -64,8 +64,7 @@ const vizModes=[
 const VIZ_CATEGORIES=[
  {id:'analog',name:'Аналог',matches:id=>['vinyl','scope','signal','radial','peaks','blob','circle','tunnel','dots','glow','waves'].includes(id)},
  {id:'fx',name:'Графика',matches:id=>id.startsWith('fx-')},
- {id:'milkdrop',name:'Избранные MilkDrop',matches:id=>id.startsWith('butterchurn-')},
- {id:'milkdrop-all',name:'MilkDrop (1750+)',matches:id=>id.startsWith('md-')},
+ {id:'milkdrop',name:'MilkDrop (15)',matches:id=>id.startsWith('md-')||id.startsWith('butterchurn-')},
  {id:'shader',name:'Шейдеры Noisemaker',matches:id=>id.startsWith('noisemaker-')||id.startsWith('nm-')},
  {id:'shadertoy',name:'Shadertoy',matches:id=>id.startsWith('st-')},
  {id:'all',name:'Все',matches:()=>true},
@@ -243,7 +242,7 @@ function openAuthPip(){if(!window.documentPictureInPicture?.requestWindow)return
 function updateAuthPip(code,url){if(!authPopup||authPopup.closed)return;const d=authPopup.document;d.getElementById('pipCode').textContent=code||'…';d.getElementById('pipLink').href=url||'https://ya.ru/device';d.getElementById('pipStatus').textContent=code?'Открой Яндекс и введи этот код':'Получаем одноразовый код…'}
 async function checkAuth(){if(authCheckBusy)return;authCheckBusy=true;try{const r=await fetch('/api/status',{cache:'no-store'}),s=await r.json();const ready=s.auth==='ready';$('authStatus').textContent=ready?'● Авторизовано':s.auth==='pending'?'Ожидаю подтверждения…':s.auth==='error'?'Ошибка авторизации':'Не авторизовано';$('loginBtn').textContent=ready?'⇄　Сменить пользователя':'↗　Войти в Яндекс';if(ready){if($('searchMessage').textContent.trim()==='Войди в Яндекс, чтобы искать музыку.'){$('searchMessage').textContent='Поиск по Яндекс Музыке доступен.';$('searchMessage').dataset.type='success'}restoreState();loadYandexPlaylists();setNavActive(mode==='wave'?'waveNav':'collectionNav');if(authPollTimer)clearTimeout(authPollTimer);authPollTimer=null;if(authPopup&&!authPopup.closed)authPopup.close();authPopup=null;if(authPageWindow&&!authPageWindow.closed)authPageWindow.close();authPageWindow=null;$('authModal').hidden=true;document.body.classList.remove('modal-open');$('statusText').textContent='ВЫ АВТОРИЗОВАНЫ — ЯНДЕКС.МУЗЫКА';return}if(s.auth==='pending'){scheduleAuthPoll(900);if(!authModalDismissed){$('authModal').hidden=false;document.body.classList.add('modal-open')};$('authHelpModal').textContent=s.auth_code?'Введи этот код на странице Яндекса.':'Подготавливаю код авторизации…';if(s.auth_url&&s.auth_code){$('authCodeWrapModal').hidden=false;$('authCodeModal').textContent=s.auth_code;$('authLinkModal').href=s.auth_url;$('requestCodeModal').hidden=true}else{$('authCodeWrapModal').hidden=true;$('requestCodeModal').hidden=false}}else if(s.auth==='error'){authModalDismissed=false;if(authPollTimer)clearTimeout(authPollTimer);authPollTimer=null;$('authModal').hidden=false;$('authHelpModal').textContent='Ошибка: '+s.auth_error;$('requestCodeModal').hidden=false;$('requestCodeModal').textContent='Попробовать снова'}else {if(authPollTimer)clearTimeout(authPollTimer);authPollTimer=null;if(s.auth==='idle')clearSavedState()}}catch{}finally{authCheckBusy=false}}
 
-let milkdropLibrary=null, milkdropLibraryBusy=false, milkdropFilter='';
+let milkdropLibrary=null, milkdropLibraryBusy=false;
 async function ensureMilkdropLibrary(){
  if(milkdropLibrary||milkdropLibraryBusy)return milkdropLibrary;
  milkdropLibraryBusy=true;
@@ -251,34 +250,23 @@ async function ensureMilkdropLibrary(){
   const response=await fetch('./presets/milkdrop/index.json',{cache:'force-cache'});
   if(!response.ok)throw new Error('HTTP '+response.status);
   const data=await response.json();
-  milkdropLibrary=(data.presets||[]).map(item=>({id:'md-'+item.id,name:item.title,desc:'MilkDrop · '+Math.round((item.bytes||0)/1024)+' КБ'}));
+  milkdropLibrary=(data.presets||[]).map(item=>({id:item.id,name:item.name||item.title,desc:'MilkDrop · '+Math.round((item.bytes||0)/1024)+' КБ'}));
   vizModes.push(...milkdropLibrary);
   renderVizOptions();
  }catch(error){
-  const hint=$('vizHint');if(hint)hint.textContent='Не удалось загрузить библиотеку MilkDrop: '+error.message;
+  const hint=$('vizHint');if(hint)hint.textContent='Не удалось загрузить MilkDrop-пресеты: '+error.message;
  }finally{milkdropLibraryBusy=false}
  return milkdropLibrary;
 }
+ensureMilkdropLibrary();
 function renderVizOptions(){
  const host=$('vizOptions');host.innerHTML='';
  const cats=document.createElement('div');cats.className='viz-cats';
  VIZ_CATEGORIES.forEach(c=>{const cb=document.createElement('button');cb.type='button';cb.className='viz-cat'+(vizCategory===c.id?' active':'');cb.textContent=c.name;cb.dataset.cat=c.id;cb.onclick=()=>{vizCategory=c.id;localStorage.setItem('pulsarVizCat',c.id);renderVizOptions()};cats.appendChild(cb)});
  host.appendChild(cats);
- if(vizCategory==='milkdrop-all'&&!milkdropLibrary)ensureMilkdropLibrary();
- const filter=vizCategory==='milkdrop-all'?milkdropFilter.trim().toLowerCase():'';
- let visible=vizModes.filter(v=>VIZ_CATEGORIES.find(c=>c.id===vizCategory)?.matches(v.id));
- if(filter)visible=visible.filter(v=>v.name.toLowerCase().includes(filter));
- const limited=vizCategory==='milkdrop-all'?visible.slice(0,120):visible;
- limited.forEach(v=>{const b=document.createElement('button');b.type='button';b.className='viz-option';b.dataset.viz=v.id;b.setAttribute('role','option');b.title=v.desc||'';b.textContent=v.name;b.setAttribute('aria-selected',String(v.id===selectedViz));b.onclick=()=>{previewViz=v.id;commitViz()};host.appendChild(b)});
- if(vizCategory==='milkdrop-all'){
-  const box=document.createElement('input');box.id='vizFilter';box.type='search';box.className='viz-filter';
-  box.placeholder='Поиск по 1750+ пресетам';box.value=milkdropFilter;
-  box.oninput=()=>{milkdropFilter=box.value;renderVizOptions()};
-  box.oninput=()=>{host.innerHTML='';renderVizOptions()};
-  host.insertBefore(box,host.querySelector('.viz-option')||null);
-  if(visible.length>limited.length){const more=document.createElement('div');more.className='viz-empty';more.textContent='Показаны первые '+limited.length+' из '+visible.length+' — уточните поиск.';host.appendChild(more)}
- }
- if(!visible.length){const note=document.createElement('div');note.className='viz-empty';note.textContent=milkdropLibrary?'Ничего не найдено.':'Загружаю библиотеку MilkDrop…';host.appendChild(note)}
+ const visible=vizModes.filter(v=>VIZ_CATEGORIES.find(c=>c.id===vizCategory)?.matches(v.id));
+ visible.forEach(v=>{const b=document.createElement('button');b.type='button';b.className='viz-option';b.dataset.viz=v.id;b.setAttribute('role','option');b.title=v.desc||'';b.textContent=v.name;b.setAttribute('aria-selected',String(v.id===selectedViz));b.onclick=()=>{previewViz=v.id;commitViz()};host.appendChild(b)});
+ if(!visible.length){const note=document.createElement('div');note.className='viz-empty';note.textContent='Загружаю MilkDrop-пресеты…';host.appendChild(note)}
 }
 function stepViz(delta){
  const list=vizModes.filter(v=>VIZ_CATEGORIES.find(c=>c.id===vizCategory)?.matches(v.id));

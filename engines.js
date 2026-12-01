@@ -1,4 +1,4 @@
-import butterchurn from './vendor/butterchurn/butterchurn.min.js?v=10.9.1';
+﻿import butterchurn from './vendor/butterchurn/butterchurn.min.js?v=10.9.1';
 /* Pulsar v10 — local Butterchurn runtime + Noisemaker shader runtime. */
 const SHADER_CDN = 'https://shaders.noisedeck.app/1';
 const PRESET_MANIFEST_URL = './presets/butterchurn/manifest.json';
@@ -104,6 +104,7 @@ async function loadButterchurn(){
  return bcModule;
 }
 const MILKDROP_INDEX_URL = './presets/milkdrop/index.json';
+const MILKDROP_PRESET_COUNT = 15;
 let mdIndex = null, mdIndexPromise = null;
 async function loadMilkdropIndex(){
  if(mdIndex)return mdIndex;
@@ -128,6 +129,7 @@ async function loadMilkdropPreset(id){
  bcPresetCache.set(id,preset);
  return preset;
 }
+
 async function loadButterchurnPreset(id){
  bcStage='2/6: загрузка manifest.json';
  if(bcPresetCache.has(id))return bcPresetCache.get(id);
