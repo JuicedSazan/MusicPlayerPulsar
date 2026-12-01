@@ -1,7 +1,6 @@
 ﻿import butterchurn from './vendor/butterchurn/butterchurn.min.js?v=10.9.1';
 /* Pulsar v10 — local Butterchurn runtime + Noisemaker shader runtime. */
 const SHADER_CDN = 'https://shaders.noisedeck.app/1';
-const PRESET_MANIFEST_URL = './presets/butterchurn/manifest.json';
 const $ = id => document.getElementById(id);
 let selected = 'vinyl', bcModule = null, bcLoadPromise = null, bcInstance = null, bcCanvas = null, bcSensitivityGain = null, bcPresetCache = new Map(), bcActivePreset = '', bcManifest = null;
 let nmModule = null, nmRenderer = null, nmCanvas = null, nmMode = '', nmAudioState = null, loading = false, loadPromise = null, nmBackend = 'WebGL 2';
@@ -131,21 +130,10 @@ async function loadMilkdropPreset(id){
 }
 
 async function loadButterchurnPreset(id){
- bcStage='2/6: загрузка manifest.json';
- if(bcPresetCache.has(id))return bcPresetCache.get(id);
- if(!bcManifest){
-  const response=await fetch(PRESET_MANIFEST_URL,{cache:'force-cache'});
-  if(!response.ok)throw new Error(`Не удалось загрузить локальный список MilkDrop-пресетов (${response.status}).`);
-  bcManifest=await response.json();
- }
- const item=bcManifest.find(x=>x.id===id);
- if(!item){return loadMilkdropPreset(id)}
- bcStage=`3/6: загрузка JSON пресета ${item.file}`;
- const response=await fetch(`./presets/butterchurn/${item.file}`,{cache:'force-cache'});
- if(!response.ok)throw new Error(`Не удалось загрузить пресет ${item.name} (${response.status}).`);
- bcStage=`4/6: разбор JSON пресета ${item.file}`;
- const preset=await response.json();
- bcPresetCache.set(id,preset);
+ // Curated presets live in presets/milkdrop; every id (md-NN) goes through one loader.
+ bcStage='2/6: загрузка пресета '+id;
+ const preset=await loadMilkdropPreset(id);
+ bcStage='3/6: пресет загружен';
  return preset;
 }
 async function startButterchurn({ctx,source,analyser,width,height,presetId}){
@@ -178,7 +166,7 @@ async function startButterchurn({ctx,source,analyser,width,height,presetId}){
   try{await bcInstance.loadPreset(preset,1.25)}catch(e){throw new Error(`loadPreset() завершился ошибкой для ${presetId}: ${e?.message||e}`,{cause:e})}
   bcActivePreset=presetId;
   const hint=$('vizHint');
-  const entry=bcManifest?.find(x=>x.id===presetId);
+  const entry=mdIndex?.presets?.find(x=>x.id===presetId);
   if(hint&&entry)hint.textContent=`${$('vizTitle')?.textContent||'Визуализатор'} готов`;
  }
  bcStage='6/6: отрисовка кадра';
