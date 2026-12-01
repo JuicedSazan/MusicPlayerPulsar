@@ -38,6 +38,17 @@ const vizModes=[
  {id:'noisemaker-flow',name:'Текучие контуры',desc:'Жидкие цветовые слои, реагирующие на музыку'},
  {id:'noisemaker-tunnel',name:'Перспективный тоннель',desc:'Глубокий тоннель с геометрической перспективой'},
  {id:'noisemaker-nebula',name:'Космическая туманность',desc:'Генеративная туманность с сияющими частицами'},
+ {id:'st-plasma',name:'Плазма',desc:'Гладкие цветовые волны, скорость от баса'},
+ {id:'st-tunnel',name:'Шейдерный тоннель',desc:'Полет в глубину, ускорение на басовых ударах'},
+ {id:'st-radial-spectrum',name:'Радиальный анализатор',desc:'Спектр из анализатора, разложенный по кругу'},
+ {id:'st-ferrofluid',name:'Жидкий металл',desc:'Металлическая капля, пульсирующая от баса'},
+ {id:'st-waves-3d',name:'Трёхмерные волны',desc:'Слоистые волны, высота от средних частот'},
+ {id:'st-mandala-kaleido',name:'Калейдоскоп',desc:'Симметрия меняется вместе с музыкой'},
+ {id:'st-fractal-warp',name:'Изогнутый фрактал',desc:'Доменно-искажённый фрактал, детали от громкости'},
+ {id:'st-grid-horizon',name:'Ретро-горизонт',desc:'Сетка-горизонта с пульсацией на бит'},
+ {id:'st-particles-swarm',name:'Рой частиц',desc:'Частицы, вспыхивающие по спектру'},
+ {id:'st-scanline-glitch',name:'Глитч-сканер',desc:'Сканлайны и глитчи на высоких частотах'},
+ {id:'st-aurora',name:'Аврора',desc:'Столбы сияния, высота от баса'},
  {id:'nm-mandala',name:'Мандала',desc:'Многослойная мандала, симметрия и толщина линий от музыки'},
  {id:'nm-mandelbrot',name:'Погружение во фрактал',desc:'Бесконечный фрактал Мандельброта, скорость от баса'},
  {id:'nm-sacred',name:'Сакральная геометрия',desc:'Цветок жизни и священные решётки с пульсацией'},
@@ -56,6 +67,7 @@ const VIZ_CATEGORIES=[
  {id:'milkdrop',name:'Избранные MilkDrop',matches:id=>id.startsWith('butterchurn-')},
  {id:'milkdrop-all',name:'MilkDrop (1750+)',matches:id=>id.startsWith('md-')},
  {id:'shader',name:'Шейдеры Noisemaker',matches:id=>id.startsWith('noisemaker-')||id.startsWith('nm-')},
+ {id:'shadertoy',name:'Shadertoy',matches:id=>id.startsWith('st-')},
  {id:'all',name:'Все',matches:()=>true},
 ];
 function vizCategories(id){return VIZ_CATEGORIES.filter(c=>c.matches(id)).map(c=>c.id)}
@@ -70,7 +82,7 @@ function draw(){
  x.clearRect(0,0,w,h);
  const active=!!(analyser&&data&&!audio.paused&&!audio.ended);
  if(analyser&&data){analyser.getByteFrequencyData(data);if(waveData)analyser.getByteTimeDomainData(waveData)}
- if(previewViz.startsWith('butterchurn-')||previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-')){document.body.classList.add('engine-viz');document.body.classList.toggle('noisemaker-mode',previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-'));const stage=c.closest('.visual-stage');const rect=stage?.getBoundingClientRect();const engineWidth=Math.max(1,Math.round(rect?.width||stage?.clientWidth||c.clientWidth||1));const engineHeight=Math.max(1,Math.round(rect?.height||stage?.clientHeight||c.clientHeight||1));if(window.PulsarEngines)window.PulsarEngines.update({data,waveData,active,ctx,source,analyser,width:engineWidth,height:engineHeight});raf=requestAnimationFrame(draw);return}else{document.body.classList.remove('engine-viz','noisemaker-mode');if(window.PulsarEngines)window.PulsarEngines.stopIfInactive(previewViz)}
+ if(previewViz.startsWith('butterchurn-')||previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-')||previewViz.startsWith('st-')){document.body.classList.add('engine-viz');document.body.classList.toggle('noisemaker-mode',previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-'));const stage=c.closest('.visual-stage');const rect=stage?.getBoundingClientRect();const engineWidth=Math.max(1,Math.round(rect?.width||stage?.clientWidth||c.clientWidth||1));const engineHeight=Math.max(1,Math.round(rect?.height||stage?.clientHeight||c.clientHeight||1));if(window.PulsarEngines)window.PulsarEngines.update({data,waveData,active,ctx,source,analyser,width:engineWidth,height:engineHeight});raf=requestAnimationFrame(draw);return}else{document.body.classList.remove('engine-viz','noisemaker-mode');if(window.PulsarEngines)window.PulsarEngines.stopIfInactive(previewViz)}
  const N=data?.length||64, val=(i)=>active&&data?data[Math.max(0,Math.min(N-1,Math.floor(i))) ]/255:0.035+Math.sin(t*1.2+i*.18)*.018;
  const band=(i,n=64)=>{const q=(i+1)/n;const idx=Math.max(0,Math.min(N-1,Math.floor(Math.pow(q,2.15)*(N-1))));const raw=active&&data?data[idx]/255:0.035+Math.sin(t*1.2+i*.18)*.018;return Math.min(.82,Math.pow(Math.max(0,raw),1.08)*1.02)}, bass=active?Math.min(1,(band(0,24)+band(1,24)+band(2,24))/1.55):.035+Math.sin(t*1.5)*.02;
  const bg=(a='#070a12',b='#171b27')=>{const g=x.createLinearGradient(0,0,w,h);g.addColorStop(0,a);g.addColorStop(1,b);x.fillStyle=g;x.fillRect(0,0,w,h)};
@@ -276,7 +288,7 @@ function stepViz(delta){
 function updateVizUI(){
  const v=vizModes.find(x=>x.id===previewViz)||vizModes[0];
  document.querySelectorAll('.viz-option').forEach(b=>{const active=b.dataset.viz===selectedViz;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active))});
- const engineScene=previewViz.startsWith('butterchurn-')||previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-');
+ const engineScene=previewViz.startsWith('butterchurn-')||previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-')||previewViz.startsWith('st-');
  document.body.classList.toggle('viz-mode',previewViz!=='vinyl');
  document.body.classList.toggle('engine-viz',engineScene);
  document.body.classList.toggle('noisemaker-mode',previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-'));

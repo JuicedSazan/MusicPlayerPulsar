@@ -282,10 +282,16 @@ function drawNoisemakerVisual(mode, payload){
  }
 }
 async function update(payload){
- if(!selected||selected==='vinyl'||(!isNoisemakerScene(selected)&&!isMilkdropScene(selected)))return;
+ if(!selected||selected==='vinyl'||(!isNoisemakerScene(selected)&&!isMilkdropScene(selected)&&!String(selected).startsWith('st-')))return;
  const {ctx,source,analyser,width,height}=payload;
  if(loading)return;loading=true;
  try{
+   if(String(selected).startsWith('st-')){
+    window.__pulsarShaderMode=selected;
+    const shaderCanvas=$('customViz');
+    await window.PulsarShadertoy.render({canvas:shaderCanvas,width,height,data:payload.data,waveData:payload.waveData,active:payload.active,gain:1});
+    return;
+   }
   if(isNoisemakerScene(selected)){
    if(!width||!height)throw new Error(`Этап 1/5: размер сцены ${width}×${height}; проверь CSS контейнера визуализатора.`);
    if(!nmRenderer||!nmAudioState||nmMode!==selected) await startNoisemaker(selected,width,height);
@@ -298,6 +304,6 @@ async function update(payload){
  finally{loading=false;}
 }
 async function prepare(payload,presetId){if(!presetId?.startsWith('butterchurn-'))return; if(loading)return;loading=true;try{await startButterchurn({...payload,presetId})}catch(e){bcLoadError=e;setError('Предварительная подготовка Butterchurn: '+(e?.message||e),e)}finally{loading=false}}
-function stopIfInactive(mode){if(!isMilkdropScene(mode)&&!isNoisemakerScene(mode)){try{nmRenderer?.stop?.()}catch{};nmMode='';}}
+function stopIfInactive(mode){if(!isMilkdropScene(mode)&&!isNoisemakerScene(mode)&&!String(mode).startsWith('st-')){try{nmRenderer?.stop?.()}catch{};nmMode='';}}
 function select(mode){selected=mode;lastError='';if(isMilkdropScene(mode)){loadButterchurnPreset(mode).then(()=>{const h=$('vizHint');if(h&&selected===mode)h.textContent='Визуализатор готов к работе'}).catch(e=>setError('Не удалось заранее загрузить MilkDrop-пресет: '+describeError(e),e))}if(isMilkdropScene(mode))bcLoadError=null;if(isMilkdropScene(mode)||isNoisemakerScene(mode)){const hint=$('vizHint');if(hint&&!lastError)hint.textContent='Загружаю визуализатор…';}else{try{nmRenderer?.stop?.()}catch{};nmMode='';}}
 window.PulsarEngines={select,update,prepare,stopIfInactive,getStatus:()=>({butterchurn:!!bcInstance,butterchurnStage:bcStage,butterchurnError:bcLoadError?{name:bcLoadError.name,message:bcLoadError.message,stack:bcLoadError.stack}:null,noisemaker:!!nmRenderer,noisemakerMode:nmMode,noisemakerBackend:nmBackend,lastError,canvasSize:{butterchurn:bcCanvas?`${bcCanvas.width}x${bcCanvas.height}`:null,noisemaker:nmCanvas?`${nmCanvas.width}x${nmCanvas.height}`:null},webgl2:checkWebGL2()})};
