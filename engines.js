@@ -1,4 +1,4 @@
-﻿import butterchurn from './vendor/butterchurn/butterchurn.min.js?v=10.9.1';
+import butterchurn from './vendor/butterchurn/butterchurn.min.js?v=10.9.1';
 /* Pulsar v10 — local Butterchurn runtime + Noisemaker shader runtime. */
 const SHADER_CDN = 'https://shaders.noisedeck.app/1';
 const $ = id => document.getElementById(id);
