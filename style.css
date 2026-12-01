@@ -537,3 +537,8 @@ body[data-theme="dark"] .viz-cats{border-color:#2a4568}
 body[data-theme="dark"] .viz-cat{background:#1a2a41;color:#d7e6fa;border-color:#355273}
 body[data-theme="dark"] .viz-cat:hover{background:#223b59;border-color:#5288c6}
 body[data-theme="dark"] .viz-cat.active{background:#1c3554;border-color:#398cff;color:#fff}
+
+/* v1.3 — поиск по библиотеке MilkDrop */
+.viz-filter{width:100%;margin-bottom:6px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font-size:11px}
+.viz-filter:focus{outline:none;border-color:#398cff}
+body[data-theme="dark"] .viz-filter{background:#1a2a41;border-color:#355273;color:#d7e6fa}
