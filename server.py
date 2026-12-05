@@ -397,6 +397,15 @@ def _start_auth(s):
     threading.Thread(target=worker, daemon=True).start()
 
 
+def _is_complete_audio_cache(filename):
+    """Only serve audio files atomically committed after a complete upstream read."""
+    marker = filename.with_suffix(".complete")
+    try:
+        return filename.is_file() and filename.stat().st_size >= 4096 and marker.is_file()
+    except OSError:
+        return False
+
+
 _meta_cache = {}
 _meta_cache_lock = threading.Lock()
 
@@ -856,7 +865,7 @@ def api_track():
                 with s["lock"]:
                     s["jobs"][job_id].update(progress=f"Получаю аудио (попытка {attempt} из 3)…", updated=time.time())
                 cached_file = s["cache_dir"] / f"{track}_{album}.mp3"
-                if cached_file.exists() and cached_file.stat().st_size >= 4096:
+                if _is_complete_audio_cache(cached_file):
                     head = cached_file.read_bytes()[:4]
                     if head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
                         # A preloaded track: answer instantly, no Yandex round-trip.
@@ -881,7 +890,10 @@ def api_track():
                 duration = getattr(full, "duration_ms", 0) or 0
                 filename = s["cache_dir"] / f"{track}_{album}.mp3"
                 if filename.exists() and (filename.stat().st_size < 4096 or filename.read_bytes()[:100].lstrip().lower().startswith((b"<html", b"<!doctype", b'{"error'))): filename.unlink(missing_ok=True)
-                cache_hit = filename.exists()
+                cache_hit = _is_complete_audio_cache(filename)
+                if filename.exists() and not cache_hit:
+                    filename.unlink(missing_ok=True)
+                    filename.with_suffix(".complete").unlink(missing_ok=True)
                 download_started = time.perf_counter()
                 direct_link = ""
                 if not cache_hit:
@@ -991,7 +1003,7 @@ def api_stream(track_id, album_id):
         response.status_code = 401
         return response
     filename = s["cache_dir"] / f"{track_id}_{album_id}.mp3"
-    if filename.exists() and filename.stat().st_size >= 4096:
+    if _is_complete_audio_cache(filename):
         return api_audio(filename.name)
     try:
         tracks = client.tracks([f"{track_id}:{album_id}"])
@@ -1009,23 +1021,31 @@ def api_stream(track_id, album_id):
         return api_error("Яндекс не отдал трек: " + str(exc)[:200], 502)
 
     upstream = urllib.request.urlopen(urllib.request.Request(direct, headers={"User-Agent": "Mozilla/5.0"}), timeout=30)
+    # Never write directly to the final cache path: a browser may cancel a
+    # probe/range request after a few seconds. Publish the cache atomically
+    # only after the upstream stream reaches EOF.
+    temp_filename = filename.with_name(filename.name + "." + uuid.uuid4().hex + ".part")
     cache_writer = None
     try:
-        cache_writer = open(filename, "wb")
+        cache_writer = open(temp_filename, "wb")
     except Exception:
         cache_writer = None
+    cache_ok = cache_writer is not None
 
     def generate():
+        nonlocal cache_ok
+        completed = False
         try:
             while True:
                 chunk = upstream.read(65536)
                 if not chunk:
+                    completed = True
                     break
-                if cache_writer is not None:
+                if cache_writer is not None and cache_ok:
                     try:
                         cache_writer.write(chunk)
                     except Exception:
-                        pass
+                        cache_ok = False
                 yield chunk
         finally:
             try:
@@ -1037,6 +1057,19 @@ def api_stream(track_id, album_id):
                     cache_writer.close()
                 except Exception:
                     pass
+            if cache_writer is not None and completed and cache_ok:
+                try:
+                    if temp_filename.stat().st_size >= 4096:
+                        os.replace(temp_filename, filename)
+                        marker_tmp = filename.with_name(filename.name + "." + uuid.uuid4().hex + ".tmp")
+                        marker_tmp.write_text("complete", encoding="ascii")
+                        os.replace(marker_tmp, filename.with_suffix(".complete"))
+                    else:
+                        temp_filename.unlink(missing_ok=True)
+                except Exception:
+                    temp_filename.unlink(missing_ok=True)
+            elif cache_writer is not None:
+                temp_filename.unlink(missing_ok=True)
 
     response = make_response(Response(stream_with_context(generate()), mimetype="audio/mpeg"))
     response.headers["Cache-Control"] = "private, max-age=3600"
