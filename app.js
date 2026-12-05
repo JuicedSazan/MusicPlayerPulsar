@@ -37,13 +37,13 @@ const vizModes=[
  {id:'nm-mandala',name:'Мандала',desc:'Многослойная мандала, симметрия и толщина линий от музыки'},
  {id:'nm-mandelbrot',name:'Погружение во фрактал',desc:'Бесконечный фрактал Мандельброта, скорость от баса'},
  {id:'nm-sacred',name:'Сакральная геометрия',desc:'Цветок жизни и священные решётки с пульсацией'},
- {id:'nm-fluid',name:'Жидкость Навье–Стокса',desc:'Реальный решатель жидкостей, басовый «толчок»'},
+ {id:'nm-crystal',name:'Кристаллическая решётка',desc:'Реакционно-диффузионные кристаллы, растут на бас'},
  {id:'nm-cells',name:'Клеточный автомат',desc:'Живые клеточные структуры, скорость от середины'},
- {id:'nm-spectrum',name:'Аудио-спектр шейдера',desc:'Спектр прямо из шейдера synth/spectrum'},
- {id:'nm-tunnel',name:'Тоннель воды',desc:'Шумовой тоннель с поворотом от высоких частот'},
+ {id:'nm-spiral',name:'Спиральный водоворот',desc:'Затягивающая спираль, сила от баса и середины'},
+ {id:'nm-fibers',name:'Филаменты',desc:'Тонкие светящиеся нити, плотность от верхов'},
  {id:'nm-warp',name:'Потоковое искажение',desc:'Perlin-шум с warp-деформацией от музыки'},
- {id:'nm-echo',name:'Эхо в тумане',desc:'Feedback-эхо с аберрацией и bloom'},
- {id:'nm-lens',name:'Хроматическая оптика',desc:'Мандала в линзе с хроматической аберрацией'},
+ {id:'nm-mosaic',name:'Мозаика геометрии',desc:'Плитки священной геометрии, размер от верхов'},
+ {id:'nm-plasma',name:'Плазма Перлина',desc:'Текучая палитра Perlin, скорость от середины'},
 ];
 // Категории для селектора: engine-сцены берутся из vizModes, но сгруппированы по движку.
 const VIZ_CATEGORIES=[
@@ -58,6 +58,7 @@ function vizCategories(id){return VIZ_CATEGORIES.filter(c=>c.matches(id)).map(c=
 const savedVizCat=localStorage.getItem('pulsarVizCat')||'all'; let vizCategory=VIZ_CATEGORIES.some(c=>c.id===savedVizCat)?savedVizCat:'all';
 const savedViz=localStorage.getItem('pulsarViz')||'vinyl'; let selectedViz=vizModes.some(v=>v.id===savedViz)?savedViz:'vinyl', previewViz=selectedViz, choosingViz=false, vizFrame=0;
 function currentViz(){return vizModes.find(v=>v.id===previewViz)||vizModes[0]}
+const isEngineScene=id=>/^(butterchurn-|noisemaker-|nm-|md-|st-)/.test(String(id));
 function draw(){
  const c=$('viz'); if(!c){raf=requestAnimationFrame(draw);return}
  const dpr=Math.min(window.devicePixelRatio||1,2), cw=Math.max(1,c.clientWidth), ch=Math.max(1,c.clientHeight);
@@ -66,7 +67,7 @@ function draw(){
  x.clearRect(0,0,w,h);
  const active=!!(analyser&&data&&!audio.paused&&!audio.ended);
  if(analyser&&data){analyser.getByteFrequencyData(data);if(waveData)analyser.getByteTimeDomainData(waveData)}
- if(previewViz.startsWith('butterchurn-')||previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-')||previewViz.startsWith('st-')){document.body.classList.add('engine-viz');document.body.classList.toggle('noisemaker-mode',previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-'));const stage=c.closest('.visual-stage');const rect=stage?.getBoundingClientRect();const engineWidth=Math.max(1,Math.round(rect?.width||stage?.clientWidth||c.clientWidth||1));const engineHeight=Math.max(1,Math.round(rect?.height||stage?.clientHeight||c.clientHeight||1));if(window.PulsarEngines)window.PulsarEngines.update({data,waveData,active,ctx,source,analyser,width:engineWidth,height:engineHeight});raf=requestAnimationFrame(draw);return}else{document.body.classList.remove('engine-viz','noisemaker-mode');if(window.PulsarEngines)window.PulsarEngines.stopIfInactive(previewViz)}
+ if(isEngineScene(previewViz)){document.body.classList.add('engine-viz');document.body.classList.toggle('noisemaker-mode',previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-'));const stage=c.closest('.visual-stage');const rect=stage?.getBoundingClientRect();const engineWidth=Math.max(1,Math.round(rect?.width||stage?.clientWidth||c.clientWidth||1));const engineHeight=Math.max(1,Math.round(rect?.height||stage?.clientHeight||c.clientHeight||1));if(window.PulsarEngines)window.PulsarEngines.update({data,waveData,active,ctx,source,analyser,width:engineWidth,height:engineHeight});raf=requestAnimationFrame(draw);return}else{document.body.classList.remove('engine-viz','noisemaker-mode');if(window.PulsarEngines)window.PulsarEngines.stopIfInactive(previewViz)}
  const N=data?.length||64, val=(i)=>active&&data?data[Math.max(0,Math.min(N-1,Math.floor(i))) ]/255:0.035+Math.sin(t*1.2+i*.18)*.018;
  const band=(i,n=64)=>{const q=(i+1)/n;const idx=Math.max(0,Math.min(N-1,Math.floor(Math.pow(q,2.15)*(N-1))));const raw=active&&data?data[idx]/255:0.035+Math.sin(t*1.2+i*.18)*.018;return Math.min(.82,Math.pow(Math.max(0,raw),1.08)*1.02)}, bass=active?Math.min(1,(band(0,24)+band(1,24)+band(2,24))/1.55):.035+Math.sin(t*1.5)*.02;
  const bg=(a='#070a12',b='#171b27')=>{const g=x.createLinearGradient(0,0,w,h);g.addColorStop(0,a);g.addColorStop(1,b);x.fillStyle=g;x.fillRect(0,0,w,h)};
@@ -124,7 +125,7 @@ function draw(){
  if(previewViz!=='vinyl'&&!active){x.fillStyle='#ffffff78';x.font='10px Segoe UI, sans-serif';x.fillText('VISUALIZER PREVIEW',16,h-15)}
  raf=requestAnimationFrame(draw)
 }
-function setupAnalyser(){try{if(!ctx){ctx=new(window.AudioContext||window.webkitAudioContext)();analyser=ctx.createAnalyser();analyser.fftSize=2048;source=ctx.createMediaElementSource(audio);source.connect(analyser);analyser.connect(ctx.destination);data=new Uint8Array(analyser.frequencyBinCount);waveData=new Uint8Array(analyser.fftSize)}if(ctx.state==='suspended')ctx.resume()}catch(e){}}
+function setupAnalyser(){try{if(!ctx){ctx=new(window.AudioContext||window.webkitAudioContext)();analyser=ctx.createAnalyser();analyser.fftSize=2048;source=ctx.createMediaElementSource(audio);source.connect(analyser);analyser.connect(ctx.destination);data=new Uint8Array(analyser.frequencyBinCount);waveData=new Uint8Array(analyser.fftSize)}if(ctx.state==='suspended')ctx.resume();window.__pulsarAnalyser=analyser;window.__pulsarCtx=ctx;window.__pulsarSource=source;}catch(e){window.__pulsarAudioError=(e&&(e.message||String(e)))}}
 function trackKey(t){return String(t?.id||t?.track_id||t?.url||'').trim()}
 function queueHasTrack(t){const key=trackKey(t);return !!key&&queue.some(x=>trackKey(x)===key)}
 function addSearchTrack(t,button){if(button?.disabled)return;if(queueHasTrack(t)){if(button){button.disabled=true;button.textContent='✓'}searchMsg('Этот трек уже есть в очереди.','info');return}if(button){button.disabled=true;button.textContent='✓'}queue.push({...t,src:null});persistState();renderQueue();if(current>=0)preloadUpcoming();searchMsg('Добавлено в очередь: '+t.title,'success')}
@@ -262,11 +263,12 @@ function stepViz(delta){
 function updateVizUI(){
  const v=vizModes.find(x=>x.id===previewViz)||vizModes[0];
  document.querySelectorAll('.viz-option').forEach(b=>{const active=b.dataset.viz===selectedViz;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active))});
- const engineScene=previewViz.startsWith('butterchurn-')||previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-')||previewViz.startsWith('st-');
+ const engineScene=isEngineScene(previewViz);
  document.body.classList.toggle('viz-mode',previewViz!=='vinyl');
  document.body.classList.toggle('engine-viz',engineScene);
  document.body.classList.toggle('noisemaker-mode',previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-'));
  document.body.classList.toggle('shader-mode',previewViz.startsWith('st-'));
+ if(engineScene){setupAnalyser()}
  if(window.PulsarEngines)window.PulsarEngines.select(previewViz);
  if($('vizTitle'))$('vizTitle').textContent=v.name;
  if($('vizTitleChip'))$('vizTitleChip').hidden=previewViz==='vinyl';

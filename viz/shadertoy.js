@@ -60,8 +60,8 @@ void main(){ gl_Position = vec4(aPos, 0.0, 1.0); }`;
   function makeTexture() {
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 256, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(256));
@@ -98,6 +98,9 @@ void main(){ gl_Position = vec4(aPos, 0.0, 1.0); }`;
   }
 
   function upload(tex, data, gain, asSpectrum) {
+    // 1 px wide rows are padded to 4 bytes unless the alignment is reset: without this
+    // the spectrum texture is read misaligned and scenes that sample it look dead.
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     const bytes = new Uint8Array(256);
     const length = data && data.length ? data.length : 0;
     for (let i = 0; i < 256; i++) {

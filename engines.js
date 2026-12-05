@@ -1,4 +1,4 @@
-import butterchurn from './vendor/butterchurn/butterchurn.min.js?v=10.9.1';
+﻿import butterchurn from './vendor/butterchurn/butterchurn.min.js?v=10.9.1';
 /* Pulsar v10 — local Butterchurn runtime + Noisemaker shader runtime. */
 const SHADER_CDN = 'https://shaders.noisedeck.app/1';
 const $ = id => document.getElementById(id);
@@ -42,9 +42,9 @@ sacredGeometry(rotation: audio(band: audioBand.low, min: 0, max: 1), pulseDepth:
   .bloom(intensity: 0.6)
   .write(o0)
 render(o0)`,
- 'nm-fluid': `search synth, filter
-navierStokes(speed: audio(band: audioBand.low, min: 0.2, max: 1.8), inputForce: audio(band: audioBand.mid, min: 0.4, max: 2.2), inputIntensity: 0.8)
-  .bloom(intensity: audio(band: audioBand.high, min: 0.25, max: 0.85))
+ 'nm-crystal': `search synth, filter
+reactionDiffusion(speed: audio(band: audioBand.low, min: 0.1, max: 0.9), feed: 0.0545, kill: 0.062)
+  .bloom(intensity: audio(band: audioBand.mid, min: 0.4, max: 1.1))
   .write(o0)
 render(o0)`,
  'nm-cells': `search synth, filter
@@ -52,15 +52,19 @@ cellularAutomata(speed: audio(band: audioBand.mid, min: 0.2, max: 1.6), smoothin
   .bloom(intensity: audio(band: audioBand.low, min: 0.2, max: 0.9))
   .write(o0)
 render(o0)`,
- 'nm-spectrum': `search synth, filter
-spectrum(gain: audio(band: audioBand.vol, min: 0.8, max: 2.6), thickness: 2)
-  .bloom(intensity: 0.5)
+ 'nm-spiral': `search synth, filter
+noise(octaves: 5, scaleX: audio(band: audioBand.low, min: 20, max: 80),
+      scaleY: audio(band: audioBand.mid, min: 20, max: 80),
+      speed: audio(band: audioBand.high, min: 0.3, max: 2.4))
+  .spiral(strength: audio(band: audioBand.low, min: 0.2, max: 1.6),
+          speed: audio(band: audioBand.mid, min: -2, max: 2))
+  .bloom(intensity: 0.6)
   .write(o0)
 render(o0)`,
- 'nm-tunnel': `search synth, filter
-noise(octaves: 4, scaleX: 40, scaleY: 40, speed: audio(band: audioBand.mid, min: 0.4, max: 2.4))
-  .tunnel(scale: audio(band: audioBand.low, min: -0.6, max: 1.2), rotation: audio(band: audioBand.high, min: -1.2, max: 1.2))
-  .bloom(intensity: 0.7)
+ 'nm-fibers': `search synth, filter
+noise(octaves: 6, scaleX: 45, scaleY: 45, ridges: 1)
+  .fibers(density: audio(band: audioBand.high, min: 0.3, max: 1.8), alpha: 0.9)
+  .bloom(intensity: 0.55)
   .write(o0)
 render(o0)`,
  'nm-warp': `search synth, filter
@@ -69,16 +73,18 @@ perlin(scale: 6, octaves: 4, speed: audio(band: audioBand.low, min: 0.2, max: 1.
   .bloom(intensity: 0.45)
   .write(o0)
 render(o0)`,
- 'nm-echo': `search synth, filter
-noise(octaves: 6, scaleX: audio(band: audioBand.low, min: 18, max: 70), scaleY: audio(band: audioBand.mid, min: 18, max: 70), speed: audio(band: audioBand.high, min: 0.3, max: 2.2))
-  .feedback(intensity: audio(band: audioBand.low, min: 0.4, max: 0.92), aberration: audio(band: audioBand.high, min: 0, max: 0.02))
-  .bloom(intensity: 0.6)
+ 'nm-mosaic': `search synth, filter
+sacredGeometry(rotation: audio(band: audioBand.low, min: 0, max: 1),
+               rings: audio(band: audioBand.mid, min: 3, max: 9))
+  .mosaicTiles(tileSize: audio(band: audioBand.high, min: 8, max: 40), groutWidth: 2)
+  .bloom(intensity: 0.55)
   .write(o0)
 render(o0)`,
- 'nm-lens': `search synth, filter
-mandala(rotation: audio(band: audioBand.low, min: 0, max: 1), layers: 3)
-  .chromaticAberration(aberration: audio(band: audioBand.high, min: 0.0, max: 0.03))
-  .bloom(intensity: 0.7)
+ 'nm-plasma': `search synth, filter
+perlin(scale: audio(band: audioBand.low, min: 3, max: 12), octaves: 5,
+       speed: audio(band: audioBand.mid, min: 0.2, max: 1.8))
+  .palette(index: 3, rotation: audio(band: audioBand.high, min: 0, max: 1))
+  .bloom(intensity: audio(band: audioBand.vol, min: 0.3, max: 0.9))
   .write(o0)
 render(o0)`
 };

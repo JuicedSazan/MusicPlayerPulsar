@@ -1,111 +1,202 @@
 {
- "source": "curated favourites (butterchurn-presets, MIT)",
- "count": 15,
+ "source": "butterchurnviz.com curated selection (MIT preset pack)",
+ "count": 28,
  "presets": [
   {
    "id": "md-01",
-   "title": "_Aderrasi - Wanderer in Curved Space - mash0000 - faclempt k",
-   "name": "_Aderrasi - Wanderer in Curved Space - mash0000 - faclempt kibitzing meshuggana schmaltz (Geiss color mix)",
+   "name": "Zylot - Paint Spill",
+   "title": "Zylot - Paint Spill",
    "file": "md-01.json",
-   "bytes": 4817
+   "bytes": 3042
   },
   {
    "id": "md-02",
-   "title": "_Geiss - Artifact 01",
-   "name": "_Geiss - Artifact 01",
+   "name": "Zylot - Star Ornament",
+   "title": "Zylot - Star Ornament",
    "file": "md-02.json",
-   "bytes": 2950
+   "bytes": 3824
+  },
+  {
+   "id": "md-03",
+   "name": "Zylot - True Visionary (Final Mix)",
+   "title": "Zylot - True Visionary (Final Mix)",
+   "file": "md-03.json",
+   "bytes": 2105
+  },
+  {
+   "id": "md-04",
+   "name": "Unchained - Unified Drag 2",
+   "title": "Unchained - Unified Drag 2",
+   "file": "md-04.json",
+   "bytes": 3665
   },
   {
    "id": "md-05",
-   "title": "_Mig_049",
-   "name": "_Mig_049",
+   "name": "Unchained - Rewop",
+   "title": "Unchained - Rewop",
    "file": "md-05.json",
-   "bytes": 4215
+   "bytes": 3023
   },
   {
    "id": "md-06",
-   "title": "_Mig_085",
-   "name": "_Mig_085",
+   "name": "TonyMilkdrop - Magellan's Nebula (you enter first + multiverse)",
+   "title": "TonyMilkdrop - Magellan's Nebula (you enter first + multiverse)",
    "file": "md-06.json",
-   "bytes": 9837
+   "bytes": 5181
   },
   {
    "id": "md-07",
-   "title": "_Rovastar + Geiss - Hurricane Nightmare (Posterize Mix)",
-   "name": "_Rovastar + Geiss - Hurricane Nightmare (Posterize Mix)",
+   "name": "TonyMilkdrop - Leonardo Da Vinci's Balloon",
+   "title": "TonyMilkdrop - Leonardo Da Vinci's Balloon",
    "file": "md-07.json",
-   "bytes": 1977
+   "bytes": 4347
   },
   {
    "id": "md-08",
-   "title": "$$$ Royal - Mashup (197)",
-   "name": "$$$ Royal - Mashup (197)",
+   "name": "suksma - vector exp 1",
+   "title": "suksma - vector exp 1",
    "file": "md-08.json",
-   "bytes": 6406
+   "bytes": 5957
   },
   {
    "id": "md-09",
-   "title": "$$$ Royal - Mashup (220)",
-   "name": "$$$ Royal - Mashup (220)",
+   "name": "suksma - uninitialized variabowl",
+   "title": "suksma - uninitialized variabowl",
    "file": "md-09.json",
-   "bytes": 5032
+   "bytes": 6339
   },
   {
    "id": "md-10",
-   "title": "$$$ Royal - Mashup (431)",
-   "name": "$$$ Royal - Mashup (431)",
+   "name": "suksma - Rovastar - Sunflower Passion",
+   "title": "suksma - Rovastar - Sunflower Passion",
    "file": "md-10.json",
-   "bytes": 8880
+   "bytes": 7446
   },
   {
    "id": "md-11",
-   "title": "flexi + amandio c - organic12-3d-2",
-   "name": "flexi + amandio c - organic12-3d-2",
+   "name": "suksma - heretical crosscut playpen",
+   "title": "suksma - heretical crosscut playpen",
    "file": "md-11.json",
-   "bytes": 18428
+   "bytes": 5912
+  },
+  {
+   "id": "md-12",
+   "name": "shifter - liquid circuitry",
+   "title": "shifter - liquid circuitry",
+   "file": "md-12.json",
+   "bytes": 5715
   },
   {
    "id": "md-13",
-   "title": "Aderrasi - Potion of Spirits",
-   "name": "Aderrasi - Potion of Spirits",
+   "name": "shifter - escape (sigur ros)",
+   "title": "shifter - escape (sigur ros)",
    "file": "md-13.json",
-   "bytes": 2326
+   "bytes": 5307
   },
   {
    "id": "md-14",
-   "title": "fiShbRaiN + Flexi - witchcraft 2.0",
-   "name": "fiShbRaiN + Flexi - witchcraft 2.0",
+   "name": "Milk Artist At our Best - FED - SlowFast Ft AdamFX n Martin - HD CosmoFX",
+   "title": "Milk Artist At our Best - FED - SlowFast Ft AdamFX n Martin - HD CosmoFX",
    "file": "md-14.json",
-   "bytes": 6955
+   "bytes": 2539
   },
   {
    "id": "md-15",
-   "title": "Flexi - alien fish pond",
-   "name": "Flexi - alien fish pond",
+   "name": "ORB - Waaa",
+   "title": "ORB - Waaa",
    "file": "md-15.json",
-   "bytes": 19643
+   "bytes": 6201
+  },
+  {
+   "id": "md-16",
+   "name": "Phat+fiShbRaiN+Eo.S_Mandala_Chasers_remix",
+   "title": "Phat+fiShbRaiN+Eo.S_Mandala_Chasers_remix",
+   "file": "md-16.json",
+   "bytes": 4988
   },
   {
    "id": "md-17",
-   "title": "Flexi - infused with the spiral",
-   "name": "Flexi - infused with the spiral",
+   "name": "Rovastar + Loadus + Geiss - FractalDrop (Triple Mix)",
+   "title": "Rovastar + Loadus + Geiss - FractalDrop (Triple Mix)",
    "file": "md-17.json",
-   "bytes": 9546
+   "bytes": 4344
   },
   {
    "id": "md-18",
-   "title": "Flexi - mindblob [shiny mix]",
-   "name": "Flexi - mindblob [shiny mix]",
+   "name": "Rovastar - Oozing Resistance",
+   "title": "Rovastar - Oozing Resistance",
    "file": "md-18.json",
-   "bytes": 8405
+   "bytes": 1644
   },
   {
    "id": "md-19",
-   "title": "flexi - mom, why the sky looks different today",
-   "name": "flexi - mom, why the sky looks different today",
+   "name": "sawtooth grin roam",
+   "title": "sawtooth grin roam",
    "file": "md-19.json",
-   "bytes": 6644
+   "bytes": 8007
+  },
+  {
+   "id": "md-20",
+   "name": "shifter - dark tides bdrv mix 2",
+   "title": "shifter - dark tides bdrv mix 2",
+   "file": "md-20.json",
+   "bytes": 3879
+  },
+  {
+   "id": "md-21",
+   "name": "Unchained & Rovastar - Wormhole Pillars (Hall of Shadows mix)",
+   "title": "Unchained & Rovastar - Wormhole Pillars (Hall of Shadows mix)",
+   "file": "md-21.json",
+   "bytes": 1852
+  },
+  {
+   "id": "md-22",
+   "name": "yin - 191 - Temporal singularities",
+   "title": "yin - 191 - Temporal singularities",
+   "file": "md-22.json",
+   "bytes": 3926
+  },
+  {
+   "id": "md-23",
+   "name": "Aderrasi - Potion of Spirits",
+   "title": "Aderrasi - Potion of Spirits",
+   "file": "md-23.json",
+   "bytes": 2132
+  },
+  {
+   "id": "md-24",
+   "name": "Flexi - mindblob [shiny mix]",
+   "title": "Flexi - mindblob [shiny mix]",
+   "file": "md-24.json",
+   "bytes": 5425
+  },
+  {
+   "id": "md-25",
+   "name": "fiShbRaiN + Flexi - witchcraft 2.0",
+   "title": "fiShbRaiN + Flexi - witchcraft 2.0",
+   "file": "md-25.json",
+   "bytes": 7407
+  },
+  {
+   "id": "md-26",
+   "name": "yin - 315 - Ocean of Light (замена yin - 393 Artificial Inspiration)",
+   "title": "yin - 315 - Ocean of Light (замена yin - 393 Artificial Inspiration)",
+   "file": "md-26.json",
+   "bytes": 10064
+  },
+  {
+   "id": "md-27",
+   "name": "suksma - nip tuck (замена suksma - ed geining hateops - squeakers)",
+   "title": "suksma - nip tuck (замена suksma - ed geining hateops - squeakers)",
+   "file": "md-27.json",
+   "bytes": 3829
+  },
+  {
+   "id": "md-28",
+   "name": "flexi + stahlregen - julian tiles 3 [mirror-mode=eo.s] (spiral chaos) (замена suksma - Hexcollie - Julian Carnival)",
+   "title": "flexi + stahlregen - julian tiles 3 [mirror-mode=eo.s] (spiral chaos)",
+   "file": "md-28.json",
+   "bytes": 3844
   }
  ]
 }
