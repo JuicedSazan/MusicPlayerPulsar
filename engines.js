@@ -109,13 +109,12 @@ async function loadButterchurn(){
  return bcModule;
 }
 const MILKDROP_INDEX_URL = './presets/milkdrop/index.json';
-const MILKDROP_PRESET_COUNT = 15;
 let mdIndex = null, mdIndexPromise = null;
 async function loadMilkdropIndex(){
  if(mdIndex)return mdIndex;
  if(mdIndexPromise)return mdIndexPromise;
  mdIndexPromise=(async()=>{
-  const response=await fetch(MILKDROP_INDEX_URL,{cache:'force-cache'});
+  const response=await fetch(MILKDROP_INDEX_URL,{cache:'no-store'});
   if(!response.ok)throw new Error('Не удалось загрузить список MilkDrop-пресетов ('+response.status+').');
   mdIndex=await response.json();
   return mdIndex;
@@ -128,8 +127,9 @@ async function loadMilkdropPreset(id){
  const key=String(id).replace(/^md-/,'');
  const entry=(index.presets||[]).find(item=>item.id===id||item.id===key);
  if(!entry)throw new Error('Неизвестный MilkDrop-пресет: '+id);
- const response=await fetch('./presets/milkdrop/'+entry.file,{cache:'force-cache'});
- if(!response.ok)throw new Error('Не удалось загрузить пресет '+entry.title+' ('+response.status+').');
+ if(!entry.file)throw new Error('В манифесте не указан файл пресета '+id);
+ const response=await fetch('./presets/milkdrop/'+entry.file,{cache:'no-store'});
+ if(!response.ok)throw new Error('Не удалось загрузить пресет '+(entry.name||entry.title||id)+' ('+response.status+').');
  const preset=await response.json();
  bcPresetCache.set(id,preset);
  return preset;
@@ -306,6 +306,6 @@ async function update(payload){
 async function prepare(payload,presetId){if(!presetId?.startsWith('butterchurn-'))return; if(loading)return;loading=true;try{await startButterchurn({...payload,presetId})}catch(e){bcLoadError=e;setError('Предварительная подготовка Butterchurn: '+(e?.message||e),e)}finally{loading=false}}
 function stopIfInactive(mode){if(!isMilkdropScene(mode)&&!isNoisemakerScene(mode)&&!String(mode).startsWith('st-')){try{nmRenderer?.stop?.()}catch{};nmMode='';}}
 function select(mode){selected=mode;lastError='';if(isMilkdropScene(mode)){loadButterchurnPreset(mode).then(()=>{const h=$('vizHint');if(h&&selected===mode)h.textContent='Визуализатор готов к работе'}).catch(e=>setError('Не удалось заранее загрузить MilkDrop-пресет: '+describeError(e),e))}if(isMilkdropScene(mode))bcLoadError=null;if(isMilkdropScene(mode)||isNoisemakerScene(mode)){const hint=$('vizHint');if(hint&&!lastError)hint.textContent='Загружаю визуализатор…';}else{try{nmRenderer?.stop?.()}catch{};nmMode='';}}
-window.PulsarEngines={select,update,prepare,stopIfInactive,getStatus:()=>({butterchurn:!!bcInstance,butterchurnStage:bcStage,butterchurnError:bcLoadError?{name:bcLoadError.name,message:bcLoadError.message,stack:bcLoadError.stack}:null,noisemaker:!!nmRenderer,noisemakerMode:nmMode,noisemakerBackend:nmBackend,lastError,canvasSize:{butterchurn:bcCanvas?`${bcCanvas.width}x${bcCanvas.height}`:null,noisemaker:nmCanvas?`${nmCanvas.width}x${nmCanvas.height}`:null},webgl2:checkWebGL2()})};
+window.PulsarEngines={select,update,prepare,stopIfInactive,getStatus:()=>({butterchurn:!!bcInstance,butterchurnStage:bcStage,butterchurnError:bcLoadError?{name:bcLoadError.name,message:bcLoadError.message,stack:bcLoadError.stack}:null,noisemaker:!!nmRenderer,noisemakerMode:nmMode,noisemakerBackend:nmBackend,milkdropPresetCount:mdIndex?.presets?.length||0,lastError,canvasSize:{butterchurn:bcCanvas?`${bcCanvas.width}x${bcCanvas.height}`:null,noisemaker:nmCanvas?`${nmCanvas.width}x${nmCanvas.height}`:null},webgl2:checkWebGL2()})};
 // app.js is a classic script and runs before this deferred module; notify it so saved visualizer selection is restored.
 window.dispatchEvent(new Event('pulsar:engines-ready'));
