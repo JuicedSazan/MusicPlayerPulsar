@@ -1,10 +1,11 @@
 import butterchurn from './vendor/butterchurn/butterchurn.min.js?v=10.9.1';
 /* Pulsar v10 — local Butterchurn runtime + Noisemaker shader runtime. */
 const SHADER_CDN = 'https://shaders.noisedeck.app/1';
-const PRESET_MANIFEST_URL = './presets/butterchurn/manifest.json';
 const $ = id => document.getElementById(id);
 let selected = 'vinyl', bcModule = null, bcLoadPromise = null, bcInstance = null, bcCanvas = null, bcSensitivityGain = null, bcPresetCache = new Map(), bcActivePreset = '', bcManifest = null;
 let nmModule = null, nmRenderer = null, nmCanvas = null, nmMode = '', nmAudioState = null, loading = false, loadPromise = null, nmBackend = 'WebGL 2';
+const isMilkdropScene = mode => String(mode || '').startsWith('butterchurn-') || String(mode || '').startsWith('md-');
+const isNoisemakerScene = mode => String(mode || '').startsWith('noisemaker-') || String(mode || '').startsWith('nm-');
 let lastError = '', lastWidth = 0, lastHeight = 0, bcLoadError = null, bcStage = 'ожидание';
 const nmPrograms = {
  'noisemaker-flow': `search synth, filter
@@ -23,6 +24,62 @@ render(o0)`,
 noise(octaves: 7, scaleX: audio(band: audioBand.low, min: 7, max: 22), scaleY: audio(band: audioBand.mid, min: 9, max: 31), speed: audio(band: audioBand.high, min: 0.08, max: 0.75))
   .bloom(intensity: audio(band: audioBand.low, min: 0.3, max: 0.9))
   .write(o0)
+`,
+
+ // v1.3 — ten audio-reactive scenes, all verified to compile against the CDN catalog.
+ 'nm-mandala': `search synth, filter
+mandala(rotation: audio(band: audioBand.low, min: 0, max: 1), symmetry: audio(band: audioBand.high, min: 6, max: 16), thickness: 0.35)
+  .bloom(intensity: audio(band: audioBand.mid, min: 0.25, max: 0.95))
+  .write(o0)
+render(o0)`,
+ 'nm-mandelbrot': `search synth, filter
+mandelbrot(zoomSpeed: audio(band: audioBand.low, min: 0.02, max: 0.45), rotation: audio(band: audioBand.mid, min: -1, max: 1), iterations: 120)
+  .bloom(intensity: 0.55)
+  .write(o0)
+render(o0)`,
+ 'nm-sacred': `search synth, filter
+sacredGeometry(rotation: audio(band: audioBand.low, min: 0, max: 1), pulseDepth: audio(band: audioBand.mid, min: 0.1, max: 0.9), speed: 0.6)
+  .bloom(intensity: 0.6)
+  .write(o0)
+render(o0)`,
+ 'nm-fluid': `search synth, filter
+navierStokes(speed: audio(band: audioBand.low, min: 0.2, max: 1.8), inputForce: audio(band: audioBand.mid, min: 0.4, max: 2.2), inputIntensity: 0.8)
+  .bloom(intensity: audio(band: audioBand.high, min: 0.25, max: 0.85))
+  .write(o0)
+render(o0)`,
+ 'nm-cells': `search synth, filter
+cellularAutomata(speed: audio(band: audioBand.mid, min: 0.2, max: 1.6), smoothing: 0.35)
+  .bloom(intensity: audio(band: audioBand.low, min: 0.2, max: 0.9))
+  .write(o0)
+render(o0)`,
+ 'nm-spectrum': `search synth, filter
+spectrum(gain: audio(band: audioBand.vol, min: 0.8, max: 2.6), thickness: 2)
+  .bloom(intensity: 0.5)
+  .write(o0)
+render(o0)`,
+ 'nm-tunnel': `search synth, filter
+noise(octaves: 4, scaleX: 40, scaleY: 40, speed: audio(band: audioBand.mid, min: 0.4, max: 2.4))
+  .tunnel(scale: audio(band: audioBand.low, min: -0.6, max: 1.2), rotation: audio(band: audioBand.high, min: -1.2, max: 1.2))
+  .bloom(intensity: 0.7)
+  .write(o0)
+render(o0)`,
+ 'nm-warp': `search synth, filter
+perlin(scale: 6, octaves: 4, speed: audio(band: audioBand.low, min: 0.2, max: 1.6))
+  .warp(strength: audio(band: audioBand.mid, min: 0.05, max: 0.55), speed: audio(band: audioBand.high, min: 0.2, max: 1.8))
+  .bloom(intensity: 0.45)
+  .write(o0)
+render(o0)`,
+ 'nm-echo': `search synth, filter
+noise(octaves: 6, scaleX: audio(band: audioBand.low, min: 18, max: 70), scaleY: audio(band: audioBand.mid, min: 18, max: 70), speed: audio(band: audioBand.high, min: 0.3, max: 2.2))
+  .feedback(intensity: audio(band: audioBand.low, min: 0.4, max: 0.92), aberration: audio(band: audioBand.high, min: 0, max: 0.02))
+  .bloom(intensity: 0.6)
+  .write(o0)
+render(o0)`,
+ 'nm-lens': `search synth, filter
+mandala(rotation: audio(band: audioBand.low, min: 0, max: 1), layers: 3)
+  .chromaticAberration(aberration: audio(band: audioBand.high, min: 0.0, max: 0.03))
+  .bloom(intensity: 0.7)
+  .write(o0)
 render(o0)`
 };
 function describeError(err){if(err==null)return 'неизвестная ошибка';if(typeof err==='string')return err;if(err.message)return err.message;try{return JSON.stringify(err)}catch{return String(err)}}
@@ -31,8 +88,13 @@ function resizeCanvas(canvas,w,h){const dpr=Math.min(devicePixelRatio||1,1.6);co
 async function loadButterchurn(){
  bcStage='1/6: проверка локальной библиотеки';
  if(bcModule)return bcModule;
- // Butterchurn 3 is an ES module with bundled eel-wasm support.
- // Its EEL runtime compiles native MilkDrop equations asynchronously.
+ // The app shell imports the runtime as a module default, but the preload call
+ // (commitViz) can run before that import is resolved - so wait for the import
+ // instead of failing with "не найден".
+ if(butterchurn && typeof butterchurn.then==='function'){
+  bcStage='1/6: ожидание загрузки модуля Butterchurn';
+  butterchurn=await butterchurn;
+ }
  const candidate=butterchurn?.default||butterchurn;
  if(!candidate?.createVisualizer){
   throw new Error('Локальный Butterchurn 3 не найден или не экспортирует createVisualizer(). Проверь vendor/butterchurn/butterchurn.min.js.');
@@ -40,22 +102,38 @@ async function loadButterchurn(){
  bcModule=candidate;
  return bcModule;
 }
-async function loadButterchurnPreset(id){
- bcStage='2/6: загрузка manifest.json';
+const MILKDROP_INDEX_URL = './presets/milkdrop/index.json';
+const MILKDROP_PRESET_COUNT = 15;
+let mdIndex = null, mdIndexPromise = null;
+async function loadMilkdropIndex(){
+ if(mdIndex)return mdIndex;
+ if(mdIndexPromise)return mdIndexPromise;
+ mdIndexPromise=(async()=>{
+  const response=await fetch(MILKDROP_INDEX_URL,{cache:'force-cache'});
+  if(!response.ok)throw new Error('Не удалось загрузить список MilkDrop-пресетов ('+response.status+').');
+  mdIndex=await response.json();
+  return mdIndex;
+ })();
+ try{return await mdIndexPromise}catch(e){mdIndexPromise=null;throw e}
+}
+async function loadMilkdropPreset(id){
  if(bcPresetCache.has(id))return bcPresetCache.get(id);
- if(!bcManifest){
-  const response=await fetch(PRESET_MANIFEST_URL,{cache:'force-cache'});
-  if(!response.ok)throw new Error(`Не удалось загрузить локальный список MilkDrop-пресетов (${response.status}).`);
-  bcManifest=await response.json();
- }
- const item=bcManifest.find(x=>x.id===id);
- if(!item)throw new Error(`Неизвестная MilkDrop-сцена: ${id}`);
- bcStage=`3/6: загрузка JSON пресета ${item.file}`;
- const response=await fetch(`./presets/butterchurn/${item.file}`,{cache:'force-cache'});
- if(!response.ok)throw new Error(`Не удалось загрузить пресет ${item.name} (${response.status}).`);
- bcStage=`4/6: разбор JSON пресета ${item.file}`;
+ const index=await loadMilkdropIndex();
+ const key=String(id).replace(/^md-/,'');
+ const entry=(index.presets||[]).find(item=>item.id===id||item.id===key);
+ if(!entry)throw new Error('Неизвестный MilkDrop-пресет: '+id);
+ const response=await fetch('./presets/milkdrop/'+entry.file,{cache:'force-cache'});
+ if(!response.ok)throw new Error('Не удалось загрузить пресет '+entry.title+' ('+response.status+').');
  const preset=await response.json();
  bcPresetCache.set(id,preset);
+ return preset;
+}
+
+async function loadButterchurnPreset(id){
+ // Curated presets live in presets/milkdrop; every id (md-NN) goes through one loader.
+ bcStage='2/6: загрузка пресета '+id;
+ const preset=await loadMilkdropPreset(id);
+ bcStage='3/6: пресет загружен';
  return preset;
 }
 async function startButterchurn({ctx,source,analyser,width,height,presetId}){
@@ -88,7 +166,7 @@ async function startButterchurn({ctx,source,analyser,width,height,presetId}){
   try{await bcInstance.loadPreset(preset,1.25)}catch(e){throw new Error(`loadPreset() завершился ошибкой для ${presetId}: ${e?.message||e}`,{cause:e})}
   bcActivePreset=presetId;
   const hint=$('vizHint');
-  const entry=bcManifest?.find(x=>x.id===presetId);
+  const entry=mdIndex?.presets?.find(x=>x.id===presetId);
   if(hint&&entry)hint.textContent=`${$('vizTitle')?.textContent||'Визуализатор'} готов`;
  }
  bcStage='6/6: отрисовка кадра';
@@ -128,7 +206,10 @@ async function startNoisemaker(mode,width,height){
   // Stop the previous preset before any loading/compilation, so failed switches never leave the old image running.
   try{nmRenderer.stop?.()}catch{};nmMode='';
   const dsl=nmPrograms[mode]; if(!dsl)throw new Error('Неизвестный пресет Noisemaker: '+mode);
-  const needed=mode==='noisemaker-tunnel' ? ['synth/noise','filter/tunnel','filter/bloom'] : mode==='noisemaker-nebula' ? ['synth/noise','filter/bloom'] : ['synth/noise','filter/bloom'];
+  // Ask the engine which effects the program needs: new scenes only add a DSL string.
+  const extract=mod.extractEffectNamesFromDsl;
+  const needed=extract?extract(dsl.replace(/\/\/.*$/gm,''),nmRenderer.manifest).map(e=>e.effectId)
+    : (mode==='noisemaker-tunnel' ? ['synth/noise','filter/tunnel','filter/bloom'] : ['synth/noise','filter/bloom']);
   try{await nmRenderer.loadEffects(needed);}catch(e){try{nmRenderer.stop?.()}catch{};throw new Error(`Этап 4/5: не удалось загрузить эффекты (${needed.join(', ')}): ${describeError(e)}`)}
   try{nmRenderer.stop?.();nmMode='';await nmRenderer.compile(dsl);}catch(e){try{nmRenderer.stop?.()}catch{};nmMode='';throw new Error(`Этап 5/5: ошибка компиляции шейдера «${mode}»: ${describeError(e)}`)}
   nmRenderer.start();nmMode=mode;
@@ -191,11 +272,17 @@ function drawNoisemakerVisual(mode, payload){
  }
 }
 async function update(payload){
- if(!selected||selected==='vinyl'||(!selected.startsWith('noisemaker-')&&!selected.startsWith('butterchurn-')))return;
+ if(!selected||selected==='vinyl'||(!isNoisemakerScene(selected)&&!isMilkdropScene(selected)&&!String(selected).startsWith('st-')))return;
  const {ctx,source,analyser,width,height}=payload;
  if(loading)return;loading=true;
  try{
-  if(selected.startsWith('noisemaker-')){
+   if(String(selected).startsWith('st-')){
+    window.__pulsarShaderMode=selected;
+    const shaderCanvas=$('customViz');
+    await window.PulsarShadertoy.render({canvas:shaderCanvas,width,height,data:payload.data,waveData:payload.waveData,active:payload.active,gain:1});
+    return;
+   }
+  if(isNoisemakerScene(selected)){
    if(!width||!height)throw new Error(`Этап 1/5: размер сцены ${width}×${height}; проверь CSS контейнера визуализатора.`);
    if(!nmRenderer||!nmAudioState||nmMode!==selected) await startNoisemaker(selected,width,height);
    updateAudio(payload);
@@ -203,10 +290,10 @@ async function update(payload){
   }
   if(!ctx||!analyser)return;
   await startButterchurn({ctx,source,analyser,width,height,presetId:selected});
- }catch(e){if(selected.startsWith('butterchurn-'))bcLoadError=e;const prefix=selected.startsWith('butterchurn-')?`Butterchurn [${bcStage}]`:'Noisemaker';setError(`${prefix}: ${e?.message||e}. Полная ошибка — F12 → Console (красная запись «Полная диагностика»).`,e)}
+ }catch(e){if(isMilkdropScene(selected))bcLoadError=e;const prefix=selected.startsWith('butterchurn-')?`Butterchurn [${bcStage}]`:'Noisemaker';setError(`${prefix}: ${e?.message||e}. Полная ошибка — F12 → Console (красная запись «Полная диагностика»).`,e)}
  finally{loading=false;}
 }
 async function prepare(payload,presetId){if(!presetId?.startsWith('butterchurn-'))return; if(loading)return;loading=true;try{await startButterchurn({...payload,presetId})}catch(e){bcLoadError=e;setError('Предварительная подготовка Butterchurn: '+(e?.message||e),e)}finally{loading=false}}
-function stopIfInactive(mode){if(!String(mode).startsWith('butterchurn-')&& !String(mode).startsWith('noisemaker-')){try{nmRenderer?.stop?.()}catch{};nmMode='';}}
-function select(mode){selected=mode;lastError='';if(mode.startsWith('butterchurn-')){loadButterchurnPreset(mode).then(()=>{const h=$('vizHint');if(h&&selected===mode)h.textContent='Визуализатор готов к работе'}).catch(e=>setError('Не удалось заранее загрузить MilkDrop-пресет: '+describeError(e),e))}if(mode.startsWith('butterchurn-'))bcLoadError=null;if(mode.startsWith('butterchurn-')||mode.startsWith('noisemaker-')){const hint=$('vizHint');if(hint&&!lastError)hint.textContent='Загружаю визуализатор…';}else{try{nmRenderer?.stop?.()}catch{};nmMode='';}}
+function stopIfInactive(mode){if(!isMilkdropScene(mode)&&!isNoisemakerScene(mode)&&!String(mode).startsWith('st-')){try{nmRenderer?.stop?.()}catch{};nmMode='';}}
+function select(mode){selected=mode;lastError='';if(isMilkdropScene(mode)){loadButterchurnPreset(mode).then(()=>{const h=$('vizHint');if(h&&selected===mode)h.textContent='Визуализатор готов к работе'}).catch(e=>setError('Не удалось заранее загрузить MilkDrop-пресет: '+describeError(e),e))}if(isMilkdropScene(mode))bcLoadError=null;if(isMilkdropScene(mode)||isNoisemakerScene(mode)){const hint=$('vizHint');if(hint&&!lastError)hint.textContent='Загружаю визуализатор…';}else{try{nmRenderer?.stop?.()}catch{};nmMode='';}}
 window.PulsarEngines={select,update,prepare,stopIfInactive,getStatus:()=>({butterchurn:!!bcInstance,butterchurnStage:bcStage,butterchurnError:bcLoadError?{name:bcLoadError.name,message:bcLoadError.message,stack:bcLoadError.stack}:null,noisemaker:!!nmRenderer,noisemakerMode:nmMode,noisemakerBackend:nmBackend,lastError,canvasSize:{butterchurn:bcCanvas?`${bcCanvas.width}x${bcCanvas.height}`:null,noisemaker:nmCanvas?`${nmCanvas.width}x${nmCanvas.height}`:null},webgl2:checkWebGL2()})};

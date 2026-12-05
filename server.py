@@ -12,12 +12,11 @@ import shutil
 import threading
 import time
 import uuid
-import urllib.error
-import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
+import urllib.request
 
-from flask import Flask, jsonify, request, send_from_directory, make_response, abort, Response
+from flask import Flask, jsonify, request, Response, send_from_directory, make_response, abort, stream_with_context
 
 ROOT = Path(__file__).resolve().parent
 DATA_ROOT = Path(os.environ.get("PULSE_DATA_DIR", "/tmp/pulsar"))
@@ -36,20 +35,11 @@ try:
 except Exception:
     Client = None
 
-try:
-    from vkpymusic import Service as VKMusicService
-except Exception:
-    VKMusicService = None
-
 
 def _new_session():
     return {
         "client": None, "auth": "idle", "auth_url": "", "auth_code": "",
-        "auth_error": "", "auth_generation": 0, "vk_service": None, "vk_user_id": None,
-        "vk_remixsid": None, "vk_cookie_p": None, "vk_user_agent": None,
-        "vk_token_expires": 0, "vk_refresh_lock": threading.Lock(),
-        "vk_auth_error": "", "vk_remote_browser": None,
-        "jobs": {}, "last_seen": time.time(),
+        "auth_error": "", "auth_generation": 0, "jobs": {}, "last_seen": time.time(),
         "lock": threading.RLock(), "cache_dir": None,
     }
 
@@ -95,7 +85,18 @@ def set_session_cookie(response):
         )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    # API answers are per-session and must never be cached; versioned static files
+    # (they carry ?v=...) can be cached for a year and the HTML is revalidated.
+    endpoint = request.endpoint or ""
+    path = request.path
+    if endpoint in ("static_files",) and path.startswith(("/cache/", "/api/")):
+        response.headers["Cache-Control"] = "no-store"
+    elif endpoint in ("static_files", "index") and path != "/":
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif endpoint == "index" or path == "/":
+        response.headers["Cache-Control"] = "no-cache"
+    else:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
 
 
@@ -238,6 +239,122 @@ def _expand_playlist_tracks(client, raw, diagnostics=None):
     return [track or entry for track, entry in zip(result, entries)]
 
 
+_PROXY_URL = os.environ.get("PULSAR_PROXY_URL", "").rstrip("/")
+_PROXY_SECRET = os.environ.get("PULSAR_PROXY_SECRET", "")
+
+
+def _yandex_url(target):
+    """Route a Yandex URL through the Cloudflare proxy when it is configured."""
+    if not _PROXY_URL:
+        return target
+    return _PROXY_URL + "/" + target
+
+
+def _yandex_headers(extra=None):
+    headers = {"User-Agent": "YandexMusicAPI/2023.08.0"}
+    if _PROXY_URL and _PROXY_SECRET:
+        headers["X-Pulsar-Secret"] = _PROXY_SECRET
+    if extra:
+        headers.update(extra)
+    return headers
+
+
+def _yandex_client(token):
+    """Create a yandex_music client whose requests go through the proxy if configured."""
+    client = Client(token) if token else Client()
+    if not _PROXY_URL:
+        return client
+    try:
+        session = client.request.session
+    except Exception:
+        return client
+
+    class ProxySession(type(session)):
+        pass
+
+    original_request = session.request
+
+    def proxied(method, url, **kwargs):
+        if isinstance(url, str) and url.startswith("https://") and "yandex" in url:
+            url = _PROXY_URL + "/" + url
+            headers = dict(kwargs.get("headers") or {})
+            if _PROXY_SECRET:
+                headers["X-Pulsar-Secret"] = _PROXY_SECRET
+            kwargs["headers"] = headers
+        return original_request(method, url, **kwargs)
+
+    session.request = proxied
+    return client
+
+
+def _yandex_post(target, data, timeout=20):
+    """POST form data to Yandex (directly or through the proxy)."""
+    request_obj = urllib.request.Request(
+        _yandex_url(target),
+        data=data,
+        method="POST",
+        headers=_yandex_headers({"Content-Type": "application/x-www-form-urlencoded"}),
+    )
+    with urllib.request.urlopen(request_obj, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8", "replace"))
+
+
+def _yandex_device_code(client_id, device_id):
+    """Ask Yandex for a device code with one small request (no library wrapper).
+
+    `device_name` is mandatory for Yandex: without it the endpoint answers
+    400 Bad Request (that is what broke sign-in in an earlier build).
+    """
+    import urllib.parse as _urlparse
+    body = _urlparse.urlencode({
+        "client_id": client_id,
+        "device_id": device_id,
+        "device_name": "YandexMusicAPI",
+    }).encode()
+    started = time.perf_counter()
+    payload = _yandex_post("https://oauth.yandex.ru/device/code", body)
+    payload["_ms"] = round((time.perf_counter() - started) * 1000)
+    return payload
+
+
+def _yandex_device_token(client_id, device_id, device_code, timeout_seconds=300):
+    """Poll Yandex for the token once the visitor confirms the code.
+
+    Yandex Music's device flow expects `grant_type=device_code` together with the
+    app's client_secret (exactly what yandex_music sends); the RFC 8628 long grant
+    type is rejected with "unsupported_grant_type".
+    """
+    import urllib.parse as _urlparse
+    client_secret = os.environ.get("PULSAR_YANDEX_CLIENT_SECRET",
+                                   "53bc75238f0c4d08a118e51fe9203300")
+    deadline = time.monotonic() + timeout_seconds
+    interval = 5.0
+    while time.monotonic() < deadline:
+        body = _urlparse.urlencode({
+            "grant_type": "device_code",
+            "code": device_code,
+            "client_id": client_id,
+            "client_secret": client_secret,
+        }).encode()
+        try:
+            payload = _yandex_post("https://oauth.yandex.ru/token", body)
+            if payload.get("access_token"):
+                return payload
+            error_code = str(payload.get("error") or "")
+            if error_code in ("authorization_pending", "slow_down"):
+                time.sleep(interval)
+                continue
+            raise RuntimeError(payload.get("error_description") or error_code or "отказ Яндекса")
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", "replace")
+            if "authorization_pending" in raw or "slow_down" in raw:
+                time.sleep(interval)
+                continue
+            raise RuntimeError(raw[:200] or ("HTTP " + str(exc.code)))
+        time.sleep(interval)
+    raise RuntimeError("Время ожидания кода истекло — начни вход заново.")
+
+
 def _start_auth(s):
     if Client is None:
         with s["lock"]:
@@ -248,26 +365,29 @@ def _start_auth(s):
             return
         s["auth_generation"] += 1
         generation = s["auth_generation"]
-        s.update(auth="pending", auth_url="", auth_code="", auth_error="", client=None)
-
-    def on_code(code):
-        with s["lock"]:
-            if s["auth_generation"] != generation or s["auth"] != "pending":
-                return
-            s["auth_url"] = code.verification_url
-            s["auth_code"] = code.user_code
+        s.update(auth="pending", auth_url="", auth_code="", auth_error="", client=None, auth_device_id="")
 
     def worker():
+        client_id = getattr(Client, "device_code_client_id", None) or "23cabbbdc6cd418abb4b39c32c41195d"
+        device_id = secrets.token_hex(16)
         try:
-            client = Client()
-            token = client.device_auth(on_code=on_code)
-            client = Client(token.access_token).init()
+            code_info = _yandex_device_code(client_id, device_id)
+            with s["lock"]:
+                if s["auth_generation"] != generation or s["auth"] != "pending":
+                    return
+                s["auth_url"] = code_info.get("verification_url") or "https://ya.ru/device"
+                s["auth_code"] = code_info.get("user_code") or ""
+                s["auth_device_id"] = device_id
+                s["auth_code_ms"] = code_info.get("_ms")
+            token_info = _yandex_device_token(client_id, device_id, code_info.get("device_code") or "")
+            client = _yandex_client(token_info["access_token"]).init()
             with s["lock"]:
                 if s["auth_generation"] != generation or s["auth"] != "pending":
                     return
                 s["client"] = client
                 s["auth"] = "ready"
                 s["auth_error"] = ""
+            _warm_caches(s)
         except Exception as exc:
             with s["lock"]:
                 if s["auth_generation"] != generation or s["auth"] != "pending":
@@ -277,84 +397,94 @@ def _start_auth(s):
     threading.Thread(target=worker, daemon=True).start()
 
 
+def _is_complete_audio_cache(filename):
+    """Only serve audio files atomically committed after a complete upstream read."""
+    marker = filename.with_suffix(".complete")
+    try:
+        return filename.is_file() and filename.stat().st_size >= 4096 and marker.is_file()
+    except OSError:
+        return False
+
+
+_meta_cache = {}
+_meta_cache_lock = threading.Lock()
+
+
+def _cache_get(key):
+    """Return (hit, value) for a remembered Yandex answer."""
+    with _meta_cache_lock:
+        entry = _meta_cache.get(key)
+        if entry and time.time() - entry[0] < entry[1]:
+            return True, entry[2]
+    return False, None
+
+
+def _cache_put(key, value, ttl):
+    """Remember a Yandex answer for a moment, so a repeat request is instant."""
+    with _meta_cache_lock:
+        _meta_cache[key] = (time.time(), ttl, value)
+        if len(_meta_cache) > 200:
+            for old_key, _ in sorted(_meta_cache.items(), key=lambda item: item[1][0])[:50]:
+                _meta_cache.pop(old_key, None)
+
+
+def _warm_caches(s):
+    """Fetch the answers the player asks for first, while the visitor reads the page."""
+    def work():
+        client = _get_client(s)
+        if not client:
+            return
+        started = time.perf_counter()
+        try:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                playlists = pool.submit(client.users_playlists_list)
+                likes = pool.submit(client.users_likes_tracks)
+                wave = pool.submit(client.rotor_station_tracks, "user:onyourwave",
+                                   settings2=True, queue=None)
+                try:
+                    items = []
+                    for playlist in (playlists.result() or []):
+                        uid = getattr(playlist, "uid", None)
+                        kind = getattr(playlist, "kind", None)
+                        if uid is None or kind is None:
+                            continue
+                        items.append({
+                            "id": f"{uid}:{kind}", "uid": str(uid), "kind": str(kind),
+                            "title": getattr(playlist, "title", None) or "Плейлист",
+                            "track_count": int(getattr(playlist, "track_count", 0) or 0),
+                            "revision": getattr(playlist, "revision", None),
+                        })
+                    liked_tracks = getattr(likes.result(), "tracks", None) or []
+                    items.insert(0, {"id": "likes", "uid": "", "kind": "",
+                                     "title": "Мне нравится", "track_count": len(liked_tracks),
+                                     "is_likes": True})
+                    _cache_put("user-playlists", {"playlists": items, "timings": {"warmed": True}}, 180)
+                except Exception:
+                    pass
+                try:
+                    result = wave.result()
+                    tracks = []
+                    for entry in (getattr(result, "sequence", None) or []):
+                        tr = getattr(entry, "track", None)
+                        if tr:
+                            item = _track_item(tr)
+                            if item:
+                                tracks.append(item)
+                    _cache_put("my-wave:", {"title": "Моя волна", "tracks": tracks,
+                                            "batch_id": getattr(result, "batch_id", None)}, 120)
+                except Exception:
+                    pass
+                with s["lock"]:
+                    s["warm_ms"] = round((time.perf_counter() - started) * 1000)
+        except Exception:
+            pass
+
+    threading.Thread(target=work, daemon=True).start()
+
+
 def _get_client(s):
     with s["lock"]:
         return s["client"]
-
-
-def _request_vk_web_token(remixsid, cookie_p, user_agent):
-    """Exchange in-memory VK session cookies for a short-lived web token."""
-    import urllib.parse
-    form = urllib.parse.urlencode({"version": "1", "app_id": "6287487"}).encode()
-    cookie_header = f"remixsid={remixsid}" + (f"; p={cookie_p}" if cookie_p else "")
-    req = urllib.request.Request(
-        "https://login.vk.ru/?act=web_token", data=form,
-        headers={
-            "User-Agent": user_agent or "Mozilla/5.0",
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Origin": "https://vk.ru", "Referer": "https://vk.ru/",
-            "Cookie": cookie_header,
-        }, method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=20) as response:
-        data = json.loads(response.read().decode("utf-8"))
-    if not isinstance(data, dict) or data.get("type") != "okay" or not isinstance(data.get("data"), dict):
-        reason = (data.get("error_info") or data.get("type")) if isinstance(data, dict) else "invalid response"
-        raise RuntimeError("VK не принял сессию: " + str(reason)[:160])
-    token_data = data["data"]
-    if not token_data.get("access_token"):
-        raise RuntimeError("VK вернул ответ без web-токена.")
-    return token_data
-
-
-def _ensure_vk_service(s):
-    """Refresh the VK web token shortly before expiry using session cookies in RAM."""
-    with s["lock"]:
-        service = s.get("vk_service")
-        expires = int(s.get("vk_token_expires") or 0)
-        remixsid = s.get("vk_remixsid")
-        cookie_p = s.get("vk_cookie_p") or ""
-        user_agent = s.get("vk_user_agent") or "Mozilla/5.0"
-        user_id = s.get("vk_user_id")
-    if not service:
-        return None, "VK Music не подключена в этой сессии."
-    if not remixsid:
-        return service, ""
-    if expires and expires - int(time.time()) > 120:
-        return service, ""
-    if not s["vk_refresh_lock"].acquire(blocking=False):
-        with s["lock"]:
-            current = s.get("vk_service")
-            current_expiry = int(s.get("vk_token_expires") or 0)
-        if current and (not current_expiry or current_expiry > int(time.time())):
-            return current, ""
-        return None, "Обновляю подключение VK. Повтори запрос через несколько секунд."
-    try:
-        token_data = _request_vk_web_token(remixsid, cookie_p, user_agent)
-        token = str(token_data.get("access_token") or "")
-        new_user_id = token_data.get("user_id") or user_id
-        new_expires = int(token_data.get("expires") or 0)
-        if not token or not new_user_id:
-            raise RuntimeError("VK не вернул токен или ID пользователя.")
-        refreshed_service = VKMusicService(user_agent, token)
-        refreshed_service.search_songs_by_text("Daft Punk", count=1, offset=0)
-        with s["lock"]:
-            s["vk_service"] = refreshed_service
-            s["vk_user_id"] = int(new_user_id)
-            s["vk_token_expires"] = new_expires
-            s["vk_auth_error"] = ""
-        return refreshed_service, ""
-    except Exception as exc:
-        message = str(exc)[:220]
-        with s["lock"]:
-            s["vk_auth_error"] = message
-            current = s.get("vk_service")
-            current_expiry = int(s.get("vk_token_expires") or 0)
-        if current and current_expiry > int(time.time()):
-            return current, ""
-        return None, "Не удалось обновить сессию VK. Возможно, потребуется войти заново."
-    finally:
-        s["vk_refresh_lock"].release()
 
 
 def _valid_yandex_url(url):
@@ -365,136 +495,61 @@ def _valid_yandex_url(url):
         return False
 
 
+@app.get("/api/diag/proxy")
+def api_diag_proxy():
+    """Developer probe: compare direct vs relayed access to Yandex from this container."""
+    if os.environ.get("PULSAR_DIAG_PROXY") != "1":
+        return api_error("Диагностический эндпоинт выключен.", 404)
+    target = "https://oauth.yandex.ru/device/code"
+    results = []
 
-# Hosted VK login prototype. Browser and cookies are isolated per Pulsar session.
-@app.post("/api/vk/remote/start")
-def api_vk_remote_start():
-    s = state()
-    with s["lock"]:
-        existing = s.get("vk_remote_browser")
-    if existing:
+    def measure(label, url):
+        started = time.monotonic()
         try:
-            existing.close()
-        except Exception:
-            pass
-    try:
-        from vk_remote_browser import VKRemoteBrowser
-        browser = VKRemoteBrowser()
-        with s["lock"]:
-            s["vk_remote_browser"] = browser
-        return jsonify({"ok": True, "width": browser.WIDTH, "height": browser.HEIGHT})
-    except Exception as exc:
-        return api_error("Не удалось запустить удалённый Chromium: " + str(exc)[:220], 503)
+            request_obj = urllib.request.Request(url, headers={"User-Agent": "Pulsar-diag"})
+            with urllib.request.urlopen(request_obj, timeout=20) as response:
+                response.read(2048)
+                status = response.status
+        except Exception as exc:  # noqa: BLE001
+            status = type(exc).__name__ + ": " + str(exc)[:90]
+        results.append({"relay": label, "ms": round((time.monotonic() - started) * 1000),
+                        "status": str(status)[:120]})
+
+    measure("direct", target)
+    # Well-known public relays that answer a URL without registration.
+    measure("allorigins", "https://api.allorigins.win/raw?url=" + urllib.parse.quote(target, safe=""))
+    measure("corsproxy.io", "https://corsproxy.io/?" + urllib.parse.quote(target, safe=""))
+    measure("codetabs", "https://api.codetabs.com/v1/proxy?quest=" + urllib.parse.quote(target, safe=""))
+    measure("thingproxy", "https://thingproxy.freeboard.io/fetch/" + target)
+    measure("r.jina.ai", "https://r.jina.ai/" + target)
+    return jsonify({"ok": True, "results": results})
 
 
-@app.post("/api/vk/remote/screen")
-def api_vk_remote_screen():
-    s = state()
-    with s["lock"]:
-        browser = s.get("vk_remote_browser")
-    if not browser:
-        return api_error("Сначала запусти окно авторизации VK.", 404)
-    try:
-        return jsonify({"ok": True, "image": browser.screenshot(), "width": browser.WIDTH, "height": browser.HEIGHT})
-    except Exception as exc:
-        return api_error("Не удалось получить изображение VK: " + str(exc)[:180], 502)
-
-
-@app.post("/api/vk/remote/input")
-def api_vk_remote_input():
-    s = state()
-    with s["lock"]:
-        browser = s.get("vk_remote_browser")
-    if not browser:
-        return api_error("Окно авторизации VK не запущено.", 404)
-    payload = request.get_json(silent=True) or {}
-    action = payload.get("action")
-    try:
-        if action == "click":
-            x, y = payload.get("x"), payload.get("y")
-            if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
-                return api_error("Некорректные координаты.")
-            browser.click(x, y)
-        elif action == "type":
-            value = payload.get("text")
-            if not isinstance(value, str) or len(value) > 2000:
-                return api_error("Некорректный ввод.")
-            browser.type_text(value)
-        elif action == "press":
-            browser.press(str(payload.get("key") or ""))
-        elif action == "scroll":
-            browser.scroll(payload.get("delta", 0))
-        else:
-            return api_error("Неизвестное действие.")
-        return jsonify({"ok": True})
-    except Exception as exc:
-        return api_error("Не удалось передать действие браузеру: " + str(exc)[:160], 502)
-
-
-@app.post("/api/vk/remote/finish")
-def api_vk_remote_finish():
-    s = state()
-    with s["lock"]:
-        browser = s.get("vk_remote_browser")
-    if not browser:
-        return api_error("Окно авторизации VK не запущено.", 404)
-    if VKMusicService is None:
-        return api_error("VKpyMusic не установлена на сервере.", 503)
-    keep_open = False
-    try:
-        cookies = browser.cookies()
-        remixsid = next((x.get("value", "") for x in cookies
-                         if x.get("name") == "remixsid" and "vk.ru" in x.get("domain", "")), "")
-        cookie_p = next((x.get("value", "") for x in cookies
-                         if x.get("name") == "p" and "login.vk.ru" in x.get("domain", "")), "")
-        if not remixsid:
-            keep_open = True
-            return api_error("Авторизация пока не обнаружена. Заверши вход в VK и повтори проверку.", 401)
-        token_data = _request_vk_web_token(remixsid, cookie_p, browser.user_agent())
-        token = str(token_data.get("access_token") or "")
-        user_id = token_data.get("user_id")
-        if not token or not user_id:
-            return api_error("VK не вернул web-токен или ID пользователя.", 502)
-        service = VKMusicService(browser.user_agent(), token)
-        with s["lock"]:
-            s.update(vk_service=service, vk_user_id=int(user_id),
-                     vk_remixsid=remixsid, vk_cookie_p=cookie_p,
-                     vk_user_agent=browser.user_agent(),
-                     vk_token_expires=int(token_data.get("expires") or 0),
-                     vk_auth_error="")
+@app.get("/api/diag/egress")
+def api_diag_egress():
+    """Developer probe: how long requests to outside hosts take from this container."""
+    if os.environ.get("PULSAR_DIAG_EGRESS") != "1":
+        return api_error("Диагностический эндпоинт выключен.", 404)
+    import time as _time
+    targets = [
+        "https://oauth.yandex.ru/",
+        "https://music.yandex.ru/",
+        "https://api.music.yandex.net/",
+        "https://example.com/",
+        "https://api.github.com/",
+    ]
+    results = []
+    for target in targets:
+        started = _time.monotonic()
         try:
-            service.search_songs_by_text("Daft Punk", count=1, offset=0)
-            audio_search = True
-        except Exception:
-            audio_search = False
-        return jsonify({"ok": True, "connected": True, "user_id": int(user_id),
-                        "audio_search": audio_search,
-                        "message": "Сессия VK подключена. Токен хранится только на сервере."})
-    except Exception as exc:
-        keep_open = True
-        return api_error("Не удалось завершить авторизацию VK: " + str(exc)[:220], 502)
-    finally:
-        if not keep_open:
-            with s["lock"]:
-                s["vk_remote_browser"] = None
-            try:
-                browser.close()
-            except Exception:
-                pass
-
-
-@app.post("/api/vk/remote/close")
-def api_vk_remote_close():
-    s = state()
-    with s["lock"]:
-        browser = s.get("vk_remote_browser")
-        s["vk_remote_browser"] = None
-    if browser:
-        try:
-            browser.close()
-        except Exception:
-            pass
-    return jsonify({"ok": True})
+            request = urllib.request.Request(target, headers={"User-Agent": "Pulsar-diag"})
+            with urllib.request.urlopen(request, timeout=25) as response:
+                response.read(2048)
+                status = response.status
+        except Exception as exc:  # noqa: BLE001
+            status = type(exc).__name__ + ": " + str(exc)[:80]
+        results.append({"url": target, "ms": round((_time.monotonic() - started) * 1000), "status": status})
+    return jsonify({"ok": True, "results": results})
 
 
 @app.get("/health")
@@ -522,7 +577,8 @@ def api_status():
         payload = {"auth": s["auth"], "auth_error": s["auth_error"]}
         # Device code is short-lived and is only useful while login is pending.
         if s["auth"] == "pending":
-            payload.update(auth_url=s["auth_url"], auth_code=s["auth_code"])
+            payload.update(auth_url=s["auth_url"], auth_code=s["auth_code"],
+                           auth_code_ms=s.get("auth_code_ms"))
         else:
             s["auth_url"] = ""
             s["auth_code"] = ""
@@ -539,16 +595,8 @@ def api_login():
 def api_logout():
     s = state()
     with s["lock"]:
-        remote_browser = s.get("vk_remote_browser")
-        s["vk_remote_browser"] = None
-        s.update(client=None, auth="idle", auth_url="", auth_code="", auth_error="", jobs={},
-                 vk_service=None, vk_user_id=None, vk_remixsid=None, vk_cookie_p=None)
+        s.update(client=None, auth="idle", auth_url="", auth_code="", auth_error="", jobs={})
         s["auth_generation"] += 1
-    if remote_browser:
-        try:
-            remote_browser.close()
-        except Exception:
-            pass
     # Remove only this browser's temporary cache.
     if s["cache_dir"]:
         shutil.rmtree(s["cache_dir"], ignore_errors=True)
@@ -585,601 +633,6 @@ def api_search():
         return api_error("Поиск не удался: " + str(exc)[:350], 502)
 
 
-@app.post("/api/vk/id-probe")
-def api_vk_id_probe():
-    """Experimental: test whether a VK ID OAuth token also grants VK Audio API access."""
-    if VKMusicService is None:
-        return api_error("VKpyMusic не установлена на сервере.", 503)
-    payload = request.get_json(silent=True) or {}
-    token = str(payload.get("access_token") or "").strip()
-    user_agent = str(payload.get("user_agent") or "").strip()
-    supplied_user_id = payload.get("user_id")
-    if not token or not user_agent:
-        return api_error("Не хватает VK ID access token или User-Agent.")
-    if len(token) > 12000 or len(user_agent) > 1500:
-        return api_error("Некорректная длина параметров.")
-    result = {"token_received": True, "user_info": False, "audio_search": False,
-              "recommendations": False, "details": []}
-    try:
-        service = VKMusicService(user_agent, token)
-        try:
-            info = service.get_user_info()
-            user_id = getattr(info, "userid", None)
-            result["user_info"] = bool(user_id)
-            result["user_id"] = int(user_id) if user_id else None
-            result["display_name"] = " ".join(filter(None, [
-                getattr(info, "first_name", ""), getattr(info, "last_name", "")
-            ])) or "VK"
-        except Exception as exc:
-            result["details"].append("get_user_info: " + str(exc)[:220])
-            user_id = None
-        try:
-            found = service.search_songs_by_text("Daft Punk", count=1, offset=0) or []
-            result["audio_search"] = bool(found)
-            result["audio_search_count"] = len(found)
-        except Exception as exc:
-            result["details"].append("audio search: " + str(exc)[:220])
-        if not user_id and supplied_user_id:
-            try:
-                user_id = int(supplied_user_id)
-            except (TypeError, ValueError):
-                user_id = None
-        if user_id:
-            try:
-                recommended = service.get_recommendations(user_id=int(user_id), count=1, offset=0) or []
-                result["recommendations"] = bool(recommended)
-                result["recommendations_count"] = len(recommended)
-            except Exception as exc:
-                result["details"].append("recommendations: " + str(exc)[:220])
-        if result["audio_search"] and user_id:
-            session = state()
-            with session["lock"]:
-                session["vk_service"] = service
-                session["vk_user_id"] = int(user_id)
-            result["connected"] = True
-        else:
-            result["connected"] = False
-        return jsonify(result)
-    except Exception as exc:
-        result["connected"] = False
-        result["details"].append("Service init: " + str(exc)[:220])
-        return jsonify(result), 200
-
-
-# Local-only VK browser session. Playwright runs in a dedicated thread because
-# its synchronous API must stay on the thread where it was initialized.
-_vk_browser = None
-_vk_browser_lock = threading.Lock()
-
-
-def _get_vk_browser():
-    global _vk_browser
-    with _vk_browser_lock:
-        if _vk_browser is None:
-            from vk_browser import VKBrowserSession
-            _vk_browser = VKBrowserSession(DATA_ROOT / "vk-browser-profile")
-        return _vk_browser
-
-
-@app.post("/api/vk/browser-login")
-def api_vk_browser_login():
-    if os.environ.get("PULSE_LOCAL_VK_BROWSER", "0") != "1":
-        return api_error("Автоматическая авторизация VK доступна только в локальной версии.", 403)
-    try:
-        _get_vk_browser().open()
-        return jsonify({"ok": True, "message": "Окно VK открыто. Войди в аккаунт и затем нажми «Проверить сессию VK»."})
-    except Exception as exc:
-        return api_error("Не удалось открыть браузер VK: " + str(exc)[:220], 500)
-
-
-@app.post("/api/vk/inspect-audio")
-def api_vk_inspect_audio():
-    """Inspect official VK Music web requests using the user's local browser session."""
-    if os.environ.get("PULSE_LOCAL_VK_BROWSER", "0") != "1":
-        return api_error("Исследование официального веб-клиента доступно только в локальной версии.", 403)
-    try:
-        result = _get_vk_browser().inspect_audio()
-        return jsonify(result)
-    except Exception as exc:
-        return api_error("Не удалось исследовать VK Музыку: " + str(exc)[:250], 500)
-
-
-@app.post("/api/vk/browser-token")
-def api_vk_browser_token():
-    """Obtain a local VK web token, then test the actual VK Audio API."""
-    if os.environ.get("PULSE_LOCAL_VK_BROWSER", "0") != "1":
-        return api_error("Автоматическая авторизация VK доступна только в локальной версии.", 403)
-    if VKMusicService is None:
-        return api_error("VKpyMusic не установлена.", 503)
-    try:
-        browser = _get_vk_browser()
-        cookies = browser.cookies()
-    except Exception as exc:
-        return api_error("Не удалось прочитать локальную сессию VK: " + str(exc)[:220], 500)
-
-    remixsid = next((x["value"] for x in cookies if x["name"] == "remixsid" and "vk.ru" in x["domain"]), "")
-    cookie_p = next((x["value"] for x in cookies if x["name"] == "p" and "login.vk.ru" in x["domain"]), "")
-    if not remixsid:
-        return api_error("В окне VK пока нет remixsid. Войди в аккаунт и повтори проверку.", 401)
-
-    import urllib.parse
-    import urllib.request
-    form = urllib.parse.urlencode({"version": "1", "app_id": "6287487"}).encode()
-    cookie_header = f"remixsid={remixsid}" + (f"; p={cookie_p}" if cookie_p else "")
-    req = urllib.request.Request(
-        "https://login.vk.ru/?act=web_token", data=form,
-        headers={
-            "User-Agent": browser.user_agent(),
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Origin": "https://vk.ru", "Referer": "https://vk.ru/",
-            "Cookie": cookie_header,
-        }, method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as response:
-            data = json.loads(response.read().decode("utf-8"))
-    except Exception as exc:
-        return api_error("Ошибка запроса VK: " + str(exc)[:180], 502)
-    if data.get("type") != "okay" or not isinstance(data.get("data"), dict):
-        return jsonify({"ok": False, "error": "VK отклонил локальную сессию: " + str(data.get("error_info") or data.get("type") or "неизвестная ошибка")[:180]}), 401
-
-    token_data = data["data"]
-    token = str(token_data.get("access_token") or "")
-    if not token:
-        return api_error("VK ответил без access_token.", 502)
-    user_id = token_data.get("user_id")
-    expires = int(token_data.get("expires") or 0)
-    result = {
-        "ok": True, "user_id": user_id,
-        "expires_in_seconds": max(0, expires - int(time.time())) if expires else None,
-        "cookie_p_found": bool(cookie_p),
-        "audio_search": False, "recommendations": False,
-        "details": [],
-    }
-    try:
-        service = VKMusicService(browser.user_agent(), token)
-    except Exception as exc:
-        result["details"].append("Создание VKMusicService: " + str(exc)[:220])
-        service = None
-
-    if service:
-        try:
-            songs = service.search_songs_by_text("Daft Punk", count=3, offset=0) or []
-            result["audio_search"] = bool(songs)
-            result["audio_search_count"] = len(songs)
-        except Exception as exc:
-            result["details"].append("Поиск аудио: " + str(exc)[:220])
-        if user_id:
-            try:
-                recommended = service.get_recommendations(user_id=int(user_id), count=3, offset=0) or []
-                result["recommendations"] = bool(recommended)
-                result["recommendations_count"] = len(recommended)
-            except Exception as exc:
-                result["details"].append("Рекомендации: " + str(exc)[:220])
-
-        if result["audio_search"]:
-            session = state()
-            with session["lock"]:
-                session["vk_service"] = service
-                session["vk_user_id"] = int(user_id) if user_id else None
-                session["vk_token_expires"] = expires
-            result["connected"] = True
-        else:
-            result["connected"] = False
-    else:
-        result["connected"] = False
-
-    result["message"] = (
-        "Веб-токен получен; поиск VK Audio API работает."
-        if result["audio_search"] else
-        "Веб-токен получен, но доступ к поиску VK Audio API не подтверждён."
-    )
-    return jsonify(result)
-
-
-# Process-local guard against repeatedly hitting VK after an explicit rate limit.
-_vk_web_probe_blocked_until = 0.0
-_vk_web_probe_guard = threading.Lock()
-
-
-@app.post("/api/vk/web-token-probe")
-def api_vk_web_token_probe():
-    """One-shot VK web-token diagnostic. Never log or persist cookies/tokens."""
-    global _vk_web_probe_blocked_until
-    started = time.monotonic()
-    now = time.time()
-    with _vk_web_probe_guard:
-        blocked_for = max(0, int(_vk_web_probe_blocked_until - now))
-    if blocked_for:
-        return jsonify({
-            "ok": False,
-            "error": "Повторная проверка временно приостановлена после HTTP 429.",
-            "diagnostics": {
-                "stage": "rate_limit_guard", "http_status": 429,
-                "retry_after_seconds": blocked_for,
-                "note": "Защитная пауза действует на этом экземпляре сервера."
-            }
-        }), 429
-
-    payload = request.get_json(silent=True) or {}
-    raw_remixsid = str(payload.get("remixsid") or "").strip()
-    raw_cookie_p = str(payload.get("p") or "").strip()
-
-    def extract_cookie_value(raw, cookie_name):
-        # Accept either a raw cookie value or a copied Cookie/Set-Cookie fragment.
-        if not raw:
-            return ""
-        if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
-            raise ValueError("В cookie обнаружены управляющие символы.")
-        candidate = raw
-        if candidate.lower().startswith("cookie:"):
-            candidate = candidate.split(":", 1)[1].strip()
-        parts = [part.strip() for part in candidate.split(";")]
-        named = {}
-        for part in parts:
-            if "=" in part:
-                name, value = part.split("=", 1)
-                named[name.strip()] = value.strip()
-        if cookie_name in named:
-            candidate = named[cookie_name]
-        elif len(parts) > 1 or (parts and parts[0].partition("=")[0].strip() in {"remixsid", "p"}):
-            raise ValueError(f"Не найден параметр {cookie_name} в скопированной строке cookies.")
-        if not candidate or ";" in candidate or len(candidate) > 10000:
-            raise ValueError(f"Некорректное значение {cookie_name}.")
-        return candidate
-
-    try:
-        remixsid = extract_cookie_value(raw_remixsid, "remixsid")
-        cookie_p = extract_cookie_value(raw_cookie_p, "p")
-        # If a complete Cookie header was pasted into the remixsid field,
-        # reuse its p value unless the dedicated p field was filled separately.
-        if not cookie_p and (";" in raw_remixsid or raw_remixsid.lower().startswith("cookie:")):
-            header_text = raw_remixsid.split(":", 1)[1].strip() if raw_remixsid.lower().startswith("cookie:") else raw_remixsid
-            for part in header_text.split(";"):
-                name, separator, value = part.strip().partition("=")
-                if separator and name.strip() == "p":
-                    cookie_p = value.strip()
-                    break
-    except ValueError as exc:
-        return api_error(str(exc))
-    if not remixsid:
-        return api_error("Нужна cookie remixsid с vk.ru.")
-
-    import urllib.parse
-    import email.utils
-
-    form = urllib.parse.urlencode({"version": "1", "app_id": "6287487"}).encode()
-    user_agent = request.headers.get("User-Agent", "Mozilla/5.0")
-    cookie_header = f"remixsid={remixsid}" + (f"; p={cookie_p}" if cookie_p else "")
-    diagnostics = {
-        "stage": "request_web_token",
-        "endpoint": "https://login.vk.ru/?act=web_token",
-        "method": "POST",
-        "cookie_p_provided": bool(cookie_p),
-        "cookie_values_logged_or_saved": False,
-        "request_user_agent_present": bool(user_agent),
-        "request_origin": "https://vk.ru",
-        "started_at_unix": int(now),
-    }
-    req = urllib.request.Request(
-        "https://login.vk.ru/?act=web_token",
-        data=form,
-        headers={
-            "User-Agent": user_agent,
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Origin": "https://vk.ru",
-            "Referer": "https://vk.ru/",
-            "Cookie": cookie_header,
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as response:
-            http_status = response.status
-            response_headers = response.headers
-            raw_body = response.read()
-        diagnostics["http_status"] = http_status
-        diagnostics["response_content_type"] = response_headers.get("Content-Type", "")
-        data = json.loads(raw_body.decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        diagnostics["http_status"] = exc.code
-        diagnostics["response_content_type"] = exc.headers.get("Content-Type", "") if exc.headers else ""
-        retry_after = (exc.headers.get("Retry-After") if exc.headers else None)
-        retry_seconds = None
-        if retry_after:
-            try:
-                retry_seconds = max(1, int(retry_after))
-            except ValueError:
-                try:
-                    retry_seconds = max(1, int(email.utils.parsedate_to_datetime(retry_after).timestamp() - time.time()))
-                except Exception:
-                    retry_seconds = None
-        if exc.code == 429:
-            retry_seconds = retry_seconds or 60
-            with _vk_web_probe_guard:
-                _vk_web_probe_blocked_until = max(_vk_web_probe_blocked_until, time.time() + retry_seconds)
-            diagnostics.update({
-                "stage": "vk_rate_limited", "retry_after_header": retry_after,
-                "retry_after_seconds": retry_seconds,
-                "note": "VK вернул HTTP 429. Значение 60 секунд — локальная защитная пауза, если VK не прислал Retry-After; фактический срок ограничения VK неизвестен."
-            })
-            return jsonify({
-                "ok": False,
-                "error": "VK ограничил частоту запросов (HTTP 429). Не повторяй проверку до окончания паузы.",
-                "diagnostics": diagnostics
-            }), 429
-        diagnostics["stage"] = "vk_http_error"
-        diagnostics["error_type"] = "HTTPError"
-        diagnostics["error_message"] = str(exc.reason)[:180]
-        diagnostics["elapsed_ms"] = int((time.monotonic() - started) * 1000)
-        return jsonify({"ok": False, "error": f"VK ответил HTTP {exc.code}.", "diagnostics": diagnostics}), 502
-    except Exception as exc:
-        diagnostics.update({
-            "stage": "network_or_response_error",
-            "error_type": type(exc).__name__,
-            "error_message": str(exc)[:180],
-            "elapsed_ms": int((time.monotonic() - started) * 1000),
-        })
-        return jsonify({"ok": False, "error": "Не удалось получить корректный ответ от VK.", "diagnostics": diagnostics}), 502
-
-    if not isinstance(data, dict):
-        diagnostics["stage"] = "invalid_response_json"
-        return jsonify({"ok": False, "error": "VK вернул неожиданный формат ответа.", "diagnostics": diagnostics}), 502
-    diagnostics["vk_response_type"] = str(data.get("type") or "missing")[:80]
-    if data.get("type") != "okay" or not isinstance(data.get("data"), dict):
-        diagnostics["stage"] = "vk_rejected_session"
-        diagnostics["vk_error_info"] = str(data.get("error_info") or data.get("type") or "unknown")[:180]
-        diagnostics["elapsed_ms"] = int((time.monotonic() - started) * 1000)
-        return jsonify({
-            "ok": False,
-            "error": "VK не принял переданную сессию. Проверь актуальность cookies и домены, с которых они получены.",
-            "diagnostics": diagnostics
-        }), 401
-
-    token_data = data["data"]
-    token = str(token_data.get("access_token") or "")
-    if not token:
-        diagnostics["stage"] = "token_missing"
-        return jsonify({"ok": False, "error": "VK ответил без access_token.", "diagnostics": diagnostics}), 502
-
-    expires = int(token_data.get("expires") or 0)
-    user_id = token_data.get("user_id")
-    result = {
-        "ok": True, "user_id": user_id,
-        "expires_at": expires,
-        "expires_in_seconds": max(0, expires - int(time.time())) if expires else None,
-        "audio_search": False, "recommendations": False, "details": [],
-        "diagnostics": {**diagnostics, "stage": "web_token_received"},
-    }
-    service = None
-    if VKMusicService is None:
-        result["details"].append("VKpyMusic не установлена на сервере.")
-    else:
-        try:
-            service = VKMusicService(user_agent, token)
-            result["diagnostics"]["stage"] = "vk_audio_search"
-            songs = service.search_songs_by_text("Daft Punk", count=2, offset=0) or []
-            result["audio_search"] = bool(songs)
-            result["audio_search_count"] = len(songs)
-        except Exception as exc:
-            result["details"].append("Поиск VK Audio: " + str(exc)[:180])
-            result["diagnostics"]["audio_search_error_type"] = type(exc).__name__
-        if service and user_id:
-            try:
-                result["diagnostics"]["stage"] = "vk_mix_recommendations"
-                recommendations = service.get_recommendations(user_id=int(user_id), count=2, offset=0) or []
-                result["recommendations"] = bool(recommendations)
-                result["recommendations_count"] = len(recommendations)
-            except Exception as exc:
-                result["details"].append("VK Mix: " + str(exc)[:180])
-                result["diagnostics"]["recommendations_error_type"] = type(exc).__name__
-
-    if result["audio_search"] and user_id:
-        session = state()
-        with session["lock"]:
-            session["vk_service"] = service
-            session["vk_user_id"] = int(user_id)
-            session["vk_remixsid"] = remixsid
-            session["vk_cookie_p"] = cookie_p
-            session["vk_user_agent"] = user_agent
-            session["vk_token_expires"] = expires
-            session["vk_auth_error"] = ""
-        result["connected"] = True
-    else:
-        result["connected"] = False
-    result["diagnostics"].update({
-        "stage": "complete",
-        "elapsed_ms": int((time.monotonic() - started) * 1000),
-        "token_received": True,
-        "credentials_stored_on_disk": False,
-        "credentials_kept_in_server_memory": bool(result["connected"]),
-    })
-    result["message"] = (
-        "VK Music подключена. Токен будет автоматически обновляться в памяти сервера."
-        if result["connected"] else
-        "Веб-токен получен, но подключить VK Music не удалось: поиск или ID пользователя не подтверждены."
-    )
-    return jsonify(result)
-
-
-@app.post("/api/vk/connect")
-def api_vk_connect():
-    if VKMusicService is None:
-        return api_error("VKpyMusic не установлена на сервере. Проверь зависимости.", 503)
-    payload = request.get_json(silent=True) or {}
-    token = str(payload.get("token") or "").strip()
-    user_agent = str(payload.get("user_agent") or "").strip()
-    if not token or not user_agent:
-        return api_error("Нужны токен VK Music и соответствующий User-Agent.")
-    if len(token) > 12000 or len(user_agent) > 1500:
-        return api_error("Проверь длину токена и User-Agent.")
-    try:
-        service = VKMusicService(user_agent, token)
-        info = service.get_user_info()
-        user_id = getattr(info, "userid", None)
-        if not user_id:
-            raise RuntimeError("VK не вернул ID пользователя.")
-        s = state()
-        with s["lock"]:
-            s["vk_service"] = service
-            s["vk_user_id"] = int(user_id)
-            s["vk_remixsid"] = None
-            s["vk_cookie_p"] = None
-            s["vk_user_agent"] = None
-            s["vk_token_expires"] = 0
-            s["vk_auth_error"] = ""
-        return jsonify({"ok": True, "user": {
-            "id": int(user_id),
-            "name": " ".join(filter(None, [getattr(info, "first_name", ""), getattr(info, "last_name", "")])) or "VK"
-        }})
-    except Exception as exc:
-        return api_error("Не удалось подключить VK Music: " + str(exc)[:350], 401)
-
-
-@app.post("/api/vk/disconnect")
-def api_vk_disconnect():
-    s = state()
-    with s["lock"]:
-        s["vk_service"] = None
-        s["vk_user_id"] = None
-        s["vk_remixsid"] = None
-        s["vk_cookie_p"] = None
-        s["vk_user_agent"] = None
-        s["vk_token_expires"] = 0
-        s["vk_auth_error"] = ""
-    return jsonify({"ok": True})
-
-
-def _vk_track_item(song):
-    title = getattr(song, "title", None) or "Неизвестный трек"
-    artist = getattr(song, "artist", None) or "Исполнитель не определён"
-    owner_id = str(getattr(song, "owner_id", "") or "")
-    track_id = str(getattr(song, "track_id", "") or "")
-    stream_url = str(getattr(song, "url", "") or "")
-    if not stream_url:
-        return None
-    return {
-        "id": "vk:" + owner_id + "_" + track_id,
-        "track_id": track_id, "owner_id": owner_id,
-        "title": title, "artist": artist,
-        "duration": int(getattr(song, "duration", 0) or 0) * 1000,
-        "cover": "", "url": "https://vk.com/audio" + owner_id + "_" + track_id,
-        "stream_url": stream_url, "provider": "vk"
-    }
-
-
-@app.get("/api/vk/search")
-def api_vk_search():
-    query = (request.args.get("q") or "").strip()
-    if len(query) < 2:
-        return jsonify({"results": []})
-    s = state()
-    service, refresh_error = _ensure_vk_service(s)
-    if not service:
-        return api_error(refresh_error or "Сначала подключи VK Music в настройках Пульсара.", 401)
-    try:
-        started = time.perf_counter()
-        songs = service.search_songs_by_text(query, count=30, offset=0) or []
-        items = [item for song in songs if (item := _vk_track_item(song))]
-        return jsonify({"results": items, "timings": {
-            "search_total_ms": round((time.perf_counter() - started) * 1000),
-            "results": len(items)
-        }})
-    except Exception as exc:
-        return api_error("Поиск VK Music не удался: " + str(exc)[:350], 502)
-
-
-@app.get("/api/vk/stream")
-def api_vk_stream():
-    owner_id = str(request.args.get("owner_id") or "").strip()
-    track_id = str(request.args.get("track_id") or "").strip()
-    if not re.fullmatch(r"-?\d+", owner_id) or not re.fullmatch(r"\d+", track_id):
-        return api_error("Некорректный идентификатор VK-трека.")
-    s = state()
-    service, refresh_error = _ensure_vk_service(s)
-    if not service:
-        return api_error(refresh_error or "VK Music не подключена в этой сессии.", 401)
-    try:
-        songs = service.get_songs_by_id([owner_id + "_" + track_id]) or []
-        item = next((_vk_track_item(song) for song in songs if getattr(song, "url", None)), None)
-        if not item:
-            return api_error("VK не вернул ссылку на аудио этого трека.", 404)
-        return jsonify({"stream_url": item["stream_url"]})
-    except Exception as exc:
-        return api_error("Не удалось обновить ссылку на аудио VK: " + str(exc)[:350], 502)
-
-
-@app.get("/api/vk/audio")
-def api_vk_audio():
-    """Proxy VK audio through localhost so browser playback is not blocked by CDN CORS."""
-    owner_id = str(request.args.get("owner_id") or "").strip()
-    track_id = str(request.args.get("track_id") or "").strip()
-    if not re.fullmatch(r"-?\d+", owner_id) or not re.fullmatch(r"\d+", track_id):
-        return api_error("Некорректный идентификатор VK-трека.")
-    s = state()
-    service, refresh_error = _ensure_vk_service(s)
-    if not service:
-        return api_error(refresh_error or "VK Music не подключена в этой сессии.", 401)
-    try:
-        songs = service.get_songs_by_id([owner_id + "_" + track_id]) or []
-        song = next((x for x in songs if getattr(x, "url", None)), None)
-        if not song:
-            return api_error("VK не вернул ссылку на аудио этого трека.", 404)
-        stream_url = str(song.url)
-        parsed = urlparse(stream_url)
-        host = (parsed.hostname or "").lower()
-        allowed_hosts = ("okcdn.ru", "userapi.com", "vkuseraudio.net")
-        if parsed.scheme != "https" or not any(host == domain or host.endswith("." + domain) for domain in allowed_hosts):
-            return api_error("VK вернул неподдерживаемый аудио-хост.", 502)
-
-        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"}
-        range_header = request.headers.get("Range")
-        if range_header:
-            headers["Range"] = range_header
-        upstream_req = urllib.request.Request(stream_url, headers=headers, method="GET")
-        upstream = urllib.request.urlopen(upstream_req, timeout=30)
-        response_headers = {}
-        for name in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"):
-            value = upstream.headers.get(name)
-            if value:
-                response_headers[name] = value
-        response_headers["Cache-Control"] = "no-store"
-        def generate():
-            try:
-                while True:
-                    chunk = upstream.read(256 * 1024)
-                    if not chunk:
-                        break
-                    yield chunk
-            finally:
-                upstream.close()
-        return Response(generate(), status=getattr(upstream, "status", 200),
-                        headers=response_headers, direct_passthrough=True)
-    except urllib.error.HTTPError as exc:
-        return api_error("VK CDN отклонил запрос аудио: HTTP " + str(exc.code), 502)
-    except Exception as exc:
-        return api_error("Не удалось передать аудио VK: " + str(exc)[:250], 502)
-
-
-@app.get("/api/vk/recommendations")
-def api_vk_recommendations():
-    s = state()
-    service, refresh_error = _ensure_vk_service(s)
-    with s["lock"]:
-        user_id = s.get("vk_user_id")
-    if not service or not user_id:
-        return api_error(refresh_error or "Сначала подключи VK Music в настройках Пульсара.", 401)
-    try:
-        started = time.perf_counter()
-        songs = service.get_recommendations(user_id=user_id, count=50, offset=0) or []
-        items = [item for song in songs if (item := _vk_track_item(song))]
-        return jsonify({"title": "Музыкальные рекомендации для вас", "tracks": items,
-                        "timings": {"total_ms": round((time.perf_counter() - started) * 1000),
-                                    "results": len(items)}})
-    except Exception as exc:
-        return api_error("Не удалось получить рекомендации VK: " + str(exc)[:350], 502)
-
-
 @app.get("/api/playlist")
 def api_playlist():
     url = request.args.get("url", "")
@@ -1208,7 +661,9 @@ def api_playlist():
             item = _track_item(getattr(entry, "track", None) or entry)
             if item: items.append(item)
         if not items: raise RuntimeError("Плейлист найден, но треки получить не удалось.")
-        return jsonify({"title": getattr(playlist, "title", None) or "Плейлист Яндекс Музыки", "id": playlist_id, "tracks": items})
+        payload = {"title": getattr(playlist, "title", None) or "Плейлист Яндекс Музыки", "id": playlist_id, "tracks": items}
+        _cache_put(cache_key, payload, 180)
+        return jsonify(payload)
     except Exception as exc:
         return api_error("Не удалось загрузить плейлист: " + str(exc)[:350], 502)
 
@@ -1218,10 +673,22 @@ def api_user_playlists():
     s = state()
     client = _get_client(s)
     if not client: return api_error("Сначала войди в Яндекс.", 401)
+    if request.args.get("refresh") != "1":
+        hit, cached = _cache_get("user-playlists")
+        if hit:
+            cached = dict(cached)
+            cached["cached"] = True
+            return jsonify(cached)
     try:
         started = time.perf_counter()
+        # The two calls are independent: run them together instead of one after another.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            playlists_future = pool.submit(client.users_playlists_list)
+            likes_future = pool.submit(client.users_likes_tracks)
+            playlists = playlists_future.result() or []
+            liked = likes_future.result()
         items = []
-        for playlist in (client.users_playlists_list() or []):
+        for playlist in playlists:
             uid = getattr(playlist, "uid", None)
             kind = getattr(playlist, "kind", None)
             if uid is None or kind is None: continue
@@ -1232,13 +699,14 @@ def api_user_playlists():
                 "revision": getattr(playlist, "revision", None),
             })
         # The Likes collection is a special endpoint, not an ordinary user playlist.
-        liked = client.users_likes_tracks()
         liked_tracks = getattr(liked, "tracks", None) or []
         items.insert(0, {"id": "likes", "uid": "", "kind": "", "title": "Мне нравится",
                          "track_count": len(liked_tracks), "is_likes": True})
-        return jsonify({"playlists": items, "timings": {
+        payload = {"playlists": items, "timings": {
             "total_ms": round((time.perf_counter() - started) * 1000)
-        }})
+        }}
+        _cache_put("user-playlists", payload, 180)
+        return jsonify(payload)
     except Exception as exc:
         return api_error("Не удалось загрузить плейлисты Яндекс Музыки: " + str(exc)[:350], 502)
 
@@ -1248,6 +716,11 @@ def api_user_playlist():
     s = state()
     client = _get_client(s)
     if not client: return api_error("Сначала войди в Яндекс.", 401)
+    cache_key = "user-playlist:" + request.full_path
+    if request.args.get("refresh") != "1":
+        hit, cached = _cache_get(cache_key)
+        if hit:
+            return jsonify(cached)
     playlist_id = request.args.get("id", "")
     diagnostics = {"playlist_fetch_seconds": 0.0, "serialization_seconds": 0.0}
     request_started = time.perf_counter()
@@ -1284,8 +757,12 @@ def api_user_playlist():
         diagnostics["total_seconds"] = round(time.perf_counter() - request_started, 3)
         diagnostics["serialized_tracks"] = len(tracks)
         if not tracks:
-            return jsonify({"title": title, "tracks": [], "message": "В этом плейлисте пока нет доступных треков.", "diagnostics": diagnostics})
-        return jsonify({"title": title, "tracks": tracks, "diagnostics": diagnostics})
+            empty = {"title": title, "tracks": [], "message": "В этом плейлисте пока нет доступных треков.", "diagnostics": diagnostics}
+            _cache_put(cache_key, empty, 60)
+            return jsonify(empty)
+        payload = {"title": title, "tracks": tracks, "diagnostics": diagnostics}
+        _cache_put(cache_key, payload, 180)
+        return jsonify(payload)
     except Exception as exc:
         return api_error("Не удалось открыть плейлист: " + str(exc)[:350], 502)
 
@@ -1294,6 +771,11 @@ def api_user_playlist():
 def api_my_wave():
     client = _get_client(state())
     if not client: return api_error("Сначала войди в Яндекс.", 401)
+    cache_key = "my-wave:" + (request.args.get("queue", "") or "")
+    if request.args.get("refresh") != "1":
+        hit, cached = _cache_get(cache_key)
+        if hit:
+            return jsonify(cached)
     try:
         # Rotor returns a finite batch. Pass already played track IDs to request
         # the next batch instead of restarting the same recommendation sequence.
@@ -1310,7 +792,11 @@ def api_my_wave():
             if tr:
                 item = _track_item(tr)
                 if item: items.append(item)
-        return jsonify({"title": "Моя волна", "tracks": items, "batch_id": getattr(result, "batch_id", None)})
+        # Yandex needs seconds for this call, so remember the batch: pressing play
+        # again (or reopening the wave) is instant, and refresh=1 forces a new one.
+        payload = {"title": "Моя волна", "tracks": items, "batch_id": getattr(result, "batch_id", None)}
+        _cache_put("my-wave:" + (request.args.get("queue", "") or ""), payload, 120)
+        return jsonify(payload)
     except Exception as exc:
         return api_error("Не удалось получить «Мою волну»: " + str(exc)[:350], 502)
 
@@ -1378,6 +864,19 @@ def api_track():
                 attempt_started = time.perf_counter()
                 with s["lock"]:
                     s["jobs"][job_id].update(progress=f"Получаю аудио (попытка {attempt} из 3)…", updated=time.time())
+                cached_file = s["cache_dir"] / f"{track}_{album}.mp3"
+                if _is_complete_audio_cache(cached_file):
+                    head = cached_file.read_bytes()[:4]
+                    if head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+                        # A preloaded track: answer instantly, no Yandex round-trip.
+                        with s["lock"]:
+                            s["jobs"][job_id].update(
+                                status="done", progress="Трек готов",
+                                result={"title": "Трек", "artist": "", "duration": 0, "cover": "",
+                                        "src": f"/api/audio/{track}_{album}.mp3", "id": f"{track}:{album}"},
+                                timings={"cache_hit": True, "attempt_total_ms": round((time.perf_counter() - attempt_started) * 1000)},
+                                updated=time.time())
+                        return
                 lookup_started = time.perf_counter()
                 tracks = client.tracks([f"{track}:{album}"])
                 lookup_ms = round((time.perf_counter() - lookup_started) * 1000)
@@ -1391,16 +890,31 @@ def api_track():
                 duration = getattr(full, "duration_ms", 0) or 0
                 filename = s["cache_dir"] / f"{track}_{album}.mp3"
                 if filename.exists() and (filename.stat().st_size < 4096 or filename.read_bytes()[:100].lstrip().lower().startswith((b"<html", b"<!doctype", b'{"error'))): filename.unlink(missing_ok=True)
-                cache_hit = filename.exists()
+                cache_hit = _is_complete_audio_cache(filename)
+                if filename.exists() and not cache_hit:
+                    filename.unlink(missing_ok=True)
+                    filename.with_suffix(".complete").unlink(missing_ok=True)
                 download_started = time.perf_counter()
-                if not cache_hit: full.download(str(filename), codec="mp3", bitrate_in_kbps=192)
+                direct_link = ""
+                if not cache_hit:
+                    # Only resolve the URL: the audio is streamed to the browser and
+                    # written to the cache while it plays.
+                    info = full.get_download_info(get_direct_links=True)
+                    chosen = None
+                    for candidate in info or []:
+                        if getattr(candidate, "codec", "") == "mp3" and int(getattr(candidate, "bitrate_in_kbps", 0) or 0) == 192:
+                            chosen = candidate
+                            break
+                    if chosen is None and info:
+                        chosen = info[0]
+                    direct_link = (chosen.get_direct_link() if chosen is not None else "") or ""
+                    if not direct_link:
+                        raise RuntimeError("Яндекс не выдал ссылку на аудио.")
                 download_ms = round((time.perf_counter() - download_started) * 1000)
-                if not filename.exists() or filename.stat().st_size < 4096:
-                    filename.unlink(missing_ok=True); raise RuntimeError("Скачанный аудиофайл пустой или слишком маленький.")
-                head = filename.read_bytes()[:4]
-                if not (head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0)):
-
-                    filename.unlink(missing_ok=True); raise RuntimeError("Яндекс вернул файл не в MP3-формате.")
+                if cache_hit:
+                    head = filename.read_bytes()[:4]
+                    if not (head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0)):
+                        filename.unlink(missing_ok=True); raise RuntimeError("Яндекс вернул файл не в MP3-формате.")
                 timings = {
                     "track_lookup_ms": lookup_ms,
                     "metadata_ms": metadata_ms,
@@ -1411,7 +925,12 @@ def api_track():
                     "file_size_bytes": filename.stat().st_size,
                 }
                 with s["lock"]:
-                    s["jobs"][job_id].update(status="done", progress="Трек готов", result={"title": title, "artist": artist, "duration": duration, "cover": _cover_url(full), "src": f"/api/audio/{track}_{album}.mp3", "id": f"{track}:{album}"}, timings=timings, updated=time.time())
+                    s["jobs"][job_id].update(status="done", progress="Трек готов",
+                                             result={"title": title, "artist": artist, "duration": duration,
+                                                     "cover": _cover_url(full), "src": f"/api/audio/{track}_{album}.mp3",
+                                                     "id": f"{track}:{album}",
+                                                     "_direct": direct_link},
+                                             timings=timings, updated=time.time())
                 return
             except Exception as exc:
                 last_error = str(exc)
@@ -1432,13 +951,142 @@ def api_track_status():
     return jsonify({k: job.get(k) for k in ("status", "progress", "result", "error", "timings")})
 
 
+@app.get("/api/track-wait")
+def api_track_wait():
+    """Long-poll one job: return as soon as it is done (or after a short timeout)."""
+    job_id = request.args.get("id", "")
+    try:
+        # Short by design: the client just asks again. A long hold only makes the
+        # browser look stuck (it showed up as 25 s rows in DevTools).
+        timeout = max(0.2, min(float(request.args.get("timeout", "2.5")), 3.0))
+    except ValueError:
+        timeout = 2.5
+    s = state()
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        with s["lock"]:
+            job = s["jobs"].get(job_id)
+            snapshot = dict(job) if job else None
+        if snapshot is None:
+            return api_error("Задание не найдено. Попробуй добавить трек ещё раз.", 404)
+        if snapshot.get("status") in ("done", "error"):
+            return jsonify({key: snapshot.get(key)
+                            for key in ("status", "progress", "result", "error", "timings")})
+        if time.monotonic() >= deadline:
+            # Tell the client it may wait again, with a hint about the interval.
+            response = jsonify({key: snapshot.get(key) for key in ("status", "progress", "result", "error", "timings")})
+            response.headers["Retry-After"] = "0.5"
+            return response
+        time.sleep(0.15)
+
+
+@app.get("/api/stream-url")
+def api_stream_url():
+    """Stream a track given its public Yandex URL (no metadata lookup needed first)."""
+    url = request.args.get("url", "")
+    match = re.search(r"/album/(\d+)/track/(\d+)", url or "")
+    if not match:
+        return api_error("Не удалось понять ссылку на трек.", 400)
+    album_id, track_id = match.group(1), match.group(2)
+    return api_stream(int(track_id), int(album_id))
+
+
+@app.get("/api/stream/<int:track_id>/<int:album_id>")
+def api_stream(track_id, album_id):
+    """Proxy the Yandex audio straight to the browser and fill the cache while it plays."""
+    s = state()
+    client = _get_client(s)
+    if not client:
+        response = jsonify({"error": "Сессия Яндекса сброшена после обновления сервера. "
+                                     "Войди заново через «Войти в Яндекс».",
+                            "code": "needs_login"})
+        response.status_code = 401
+        return response
+    filename = s["cache_dir"] / f"{track_id}_{album_id}.mp3"
+    if _is_complete_audio_cache(filename):
+        return api_audio(filename.name)
+    try:
+        tracks = client.tracks([f"{track_id}:{album_id}"])
+        if not tracks:
+            return api_error("Яндекс не вернул этот трек.", 404)
+        full = tracks[0].fetch_track() if hasattr(tracks[0], "fetch_track") else tracks[0]
+        infos = full.get_download_info(get_direct_links=True) or []
+        chosen = next((candidate for candidate in infos
+                       if getattr(candidate, "codec", "") == "mp3"
+                       and int(getattr(candidate, "bitrate_in_kbps", 0) or 0) == 192), None) or (infos[0] if infos else None)
+        direct = chosen.get_direct_link() if chosen is not None else ""
+        if not direct:
+            return api_error("Яндекс не выдал ссылку на аудио.", 502)
+    except Exception as exc:  # noqa: BLE001
+        return api_error("Яндекс не отдал трек: " + str(exc)[:200], 502)
+
+    upstream = urllib.request.urlopen(urllib.request.Request(direct, headers={"User-Agent": "Mozilla/5.0"}), timeout=30)
+    # Never write directly to the final cache path: a browser may cancel a
+    # probe/range request after a few seconds. Publish the cache atomically
+    # only after the upstream stream reaches EOF.
+    temp_filename = filename.with_name(filename.name + "." + uuid.uuid4().hex + ".part")
+    cache_writer = None
+    try:
+        cache_writer = open(temp_filename, "wb")
+    except Exception:
+        cache_writer = None
+    cache_ok = cache_writer is not None
+
+    def generate():
+        nonlocal cache_ok
+        completed = False
+        try:
+            while True:
+                chunk = upstream.read(65536)
+                if not chunk:
+                    completed = True
+                    break
+                if cache_writer is not None and cache_ok:
+                    try:
+                        cache_writer.write(chunk)
+                    except Exception:
+                        cache_ok = False
+                yield chunk
+        finally:
+            try:
+                upstream.close()
+            except Exception:
+                pass
+            if cache_writer is not None:
+                try:
+                    cache_writer.close()
+                except Exception:
+                    pass
+            if cache_writer is not None and completed and cache_ok:
+                try:
+                    if temp_filename.stat().st_size >= 4096:
+                        os.replace(temp_filename, filename)
+                        marker_tmp = filename.with_name(filename.name + "." + uuid.uuid4().hex + ".tmp")
+                        marker_tmp.write_text("complete", encoding="ascii")
+                        os.replace(marker_tmp, filename.with_suffix(".complete"))
+                    else:
+                        temp_filename.unlink(missing_ok=True)
+                except Exception:
+                    temp_filename.unlink(missing_ok=True)
+            elif cache_writer is not None:
+                temp_filename.unlink(missing_ok=True)
+
+    response = make_response(Response(stream_with_context(generate()), mimetype="audio/mpeg"))
+    response.headers["Cache-Control"] = "private, max-age=3600"
+    response.headers["Accept-Ranges"] = "none"
+    length = upstream.headers.get("Content-Length")
+    if length:
+        response.headers["Content-Length"] = length
+    return response
+
+
 @app.get("/api/audio/<path:filename>")
 def api_audio(filename):
     # Never accept nested paths or arbitrary file names.
     if not re.fullmatch(r"\d+_\d+\.mp3", filename): abort(404)
     s = state()
     response = make_response(send_from_directory(s["cache_dir"], filename, mimetype="audio/mpeg", conditional=True))
-    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Cache-Control"] = "private, max-age=3600"
     response.headers["Accept-Ranges"] = "bytes"
     return response
 
@@ -1451,25 +1099,11 @@ def _cleanup_loop():
             expired = [(sid, s) for sid, s in _sessions.items() if s["last_seen"] < cutoff]
             for sid, _ in expired: _sessions.pop(sid, None)
         for sid, s in expired:
-            with s["lock"]:
-                remote_browser = s.get("vk_remote_browser")
-                s["vk_remote_browser"] = None
-                s.update(client=None, jobs={})
-            if remote_browser:
-                try:
-                    remote_browser.close()
-                except Exception:
-                    pass
+            with s["lock"]: s.update(client=None, jobs={})
             shutil.rmtree(CACHE_ROOT / sid, ignore_errors=True)
 
 
 threading.Thread(target=_cleanup_loop, daemon=True).start()
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", "443"))
-    cert_file = os.environ.get("PULSE_SSL_CERT", str(ROOT / "localhost+2.pem"))
-    key_file = os.environ.get("PULSE_SSL_KEY", str(ROOT / "localhost+2-key.pem"))
-    ssl_context = (cert_file, key_file) if Path(cert_file).is_file() and Path(key_file).is_file() else None
-    if os.environ.get("PULSE_REQUIRE_HTTPS", "0") == "1" and ssl_context is None:
-        raise SystemExit("HTTPS certificate files are missing. Run run_local.bat to create them.")
-    app.run(host="0.0.0.0", port=port, threaded=True, ssl_context=ssl_context)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8765")), threaded=True)

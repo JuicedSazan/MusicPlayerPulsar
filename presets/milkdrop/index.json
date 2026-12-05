@@ -1,0 +1,111 @@
+{
+ "source": "curated favourites (butterchurn-presets, MIT)",
+ "count": 15,
+ "presets": [
+  {
+   "id": "md-01",
+   "title": "_Aderrasi - Wanderer in Curved Space - mash0000 - faclempt k",
+   "name": "_Aderrasi - Wanderer in Curved Space - mash0000 - faclempt kibitzing meshuggana schmaltz (Geiss color mix)",
+   "file": "md-01.json",
+   "bytes": 4817
+  },
+  {
+   "id": "md-02",
+   "title": "_Geiss - Artifact 01",
+   "name": "_Geiss - Artifact 01",
+   "file": "md-02.json",
+   "bytes": 2950
+  },
+  {
+   "id": "md-05",
+   "title": "_Mig_049",
+   "name": "_Mig_049",
+   "file": "md-05.json",
+   "bytes": 4215
+  },
+  {
+   "id": "md-06",
+   "title": "_Mig_085",
+   "name": "_Mig_085",
+   "file": "md-06.json",
+   "bytes": 9837
+  },
+  {
+   "id": "md-07",
+   "title": "_Rovastar + Geiss - Hurricane Nightmare (Posterize Mix)",
+   "name": "_Rovastar + Geiss - Hurricane Nightmare (Posterize Mix)",
+   "file": "md-07.json",
+   "bytes": 1977
+  },
+  {
+   "id": "md-08",
+   "title": "$$$ Royal - Mashup (197)",
+   "name": "$$$ Royal - Mashup (197)",
+   "file": "md-08.json",
+   "bytes": 6406
+  },
+  {
+   "id": "md-09",
+   "title": "$$$ Royal - Mashup (220)",
+   "name": "$$$ Royal - Mashup (220)",
+   "file": "md-09.json",
+   "bytes": 5032
+  },
+  {
+   "id": "md-10",
+   "title": "$$$ Royal - Mashup (431)",
+   "name": "$$$ Royal - Mashup (431)",
+   "file": "md-10.json",
+   "bytes": 8880
+  },
+  {
+   "id": "md-11",
+   "title": "flexi + amandio c - organic12-3d-2",
+   "name": "flexi + amandio c - organic12-3d-2",
+   "file": "md-11.json",
+   "bytes": 18428
+  },
+  {
+   "id": "md-13",
+   "title": "Aderrasi - Potion of Spirits",
+   "name": "Aderrasi - Potion of Spirits",
+   "file": "md-13.json",
+   "bytes": 2326
+  },
+  {
+   "id": "md-14",
+   "title": "fiShbRaiN + Flexi - witchcraft 2.0",
+   "name": "fiShbRaiN + Flexi - witchcraft 2.0",
+   "file": "md-14.json",
+   "bytes": 6955
+  },
+  {
+   "id": "md-15",
+   "title": "Flexi - alien fish pond",
+   "name": "Flexi - alien fish pond",
+   "file": "md-15.json",
+   "bytes": 19643
+  },
+  {
+   "id": "md-17",
+   "title": "Flexi - infused with the spiral",
+   "name": "Flexi - infused with the spiral",
+   "file": "md-17.json",
+   "bytes": 9546
+  },
+  {
+   "id": "md-18",
+   "title": "Flexi - mindblob [shiny mix]",
+   "name": "Flexi - mindblob [shiny mix]",
+   "file": "md-18.json",
+   "bytes": 8405
+  },
+  {
+   "id": "md-19",
+   "title": "flexi - mom, why the sky looks different today",
+   "name": "flexi - mom, why the sky looks different today",
+   "file": "md-19.json",
+   "bytes": 6644
+  }
+ ]
+}

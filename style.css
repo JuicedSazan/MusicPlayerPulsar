@@ -527,40 +527,22 @@ body[data-theme="dark"] .search-dropdown{background:#15243a!important;border-col
 body[data-theme="dark"] .search-dropdown .search-status{background:#15243a!important;color:#b8cbe2!important;border:0!important}
 body[data-theme="dark"] .search-dropdown .search-result:hover{background:#1b3452!important}
 
-/* VK ID test connection */
-#vkLoginBtn{margin-top:4px}
-#vkAuthStatus[data-state="connected"]{color:#3b9b70}
-#vkAuthStatus[data-state="error"]{color:#d46b6b;white-space:normal}
-#vkLoginBtn:disabled{opacity:.6;cursor:wait}
+/* v1.3 — категории визуализаторов */
+.viz-cats{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px;padding-bottom:7px;border-bottom:1px solid var(--line)}
+.viz-cat{flex:0 0 auto;padding:5px 9px;border:1px solid var(--line);border-radius:999px;background:transparent;color:inherit;font-size:10px;letter-spacing:.4px;cursor:pointer;white-space:nowrap}
+.viz-cat:hover{background:#f1f5fb;border-color:#9bbbe2}
+.viz-cat.active{background:#e8f1fc;border-color:#398cff;color:#155ba8;font-weight:700}
+.viz-empty{padding:6px 2px;font-size:11px;color:#85897d}
+body[data-theme="dark"] .viz-cats{border-color:#2a4568}
+body[data-theme="dark"] .viz-cat{background:#1a2a41;color:#d7e6fa;border-color:#355273}
+body[data-theme="dark"] .viz-cat:hover{background:#223b59;border-color:#5288c6}
+body[data-theme="dark"] .viz-cat.active{background:#1c3554;border-color:#398cff;color:#fff}
 
-/* VK Music integration */
-.search-input-row{display:flex;align-items:center;gap:7px;width:100%}
-.search-input-row select{height:42px;flex:0 0 104px;border:1px solid #dedfd7;border-radius:11px;background:#fff;padding:0 10px;font-size:11px;font-weight:750;color:#45483f}
-.search-input-row input{flex:1;min-width:0}
-.vk-music-panel{margin:8px 0 12px;padding:12px;background:#f7f8f2;border:1px solid var(--line);border-radius:10px}
-.vk-music-panel[hidden]{display:none}
-.vk-music-panel p{font-size:10px;line-height:1.5;color:#777b6e;margin:0 0 9px}
-.vk-music-panel input,.vk-music-panel textarea{display:block;width:100%;margin:7px 0;padding:9px;border:1px solid var(--line);border-radius:7px;background:#fff;font:11px inherit;resize:vertical}
-.vk-music-panel button{width:100%;border:0;border-radius:7px;padding:10px;background:var(--accent);font-size:9px;font-weight:850}
-#vkMusicMessage{font-size:10px;line-height:1.45;margin-top:8px;color:#777b6e}
-#vkMusicMessage[data-state="connected"]{color:#567000}
-#vkMusicMessage[data-state="error"]{color:#b33b2f}
+/* v1.3 — поиск по библиотеке MilkDrop */
+.viz-filter{width:100%;margin-bottom:6px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font-size:11px}
+.viz-filter:focus{outline:none;border-color:#398cff}
+body[data-theme="dark"] .viz-filter{background:#1a2a41;border-color:#355273;color:#d7e6fa}
 
-/* Hosted remote VK browser login */
-.vk-remote-modal{position:fixed;inset:0;z-index:10000;background:#10131dcc;display:grid;place-items:center;padding:18px}
-.vk-remote-modal[hidden]{display:none}
-.vk-remote-dialog{width:min(1120px,96vw);max-height:94vh;overflow:auto;background:#fff;border-radius:16px;padding:18px;box-shadow:0 24px 80px #0006}
-.vk-remote-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:12px}
-.vk-remote-head h2{margin:0 0 5px;font-size:19px}.vk-remote-head p{margin:0;color:#777;font-size:12px;line-height:1.5}
-.vk-remote-head>button{border:0;background:#f0f1eb;border-radius:50%;width:34px;height:34px;font-size:22px;cursor:pointer}
-.vk-remote-screen-wrap{position:relative;width:100%;aspect-ratio:16/10;background:#20242c;border-radius:9px;overflow:hidden}
-#vkRemoteScreen{display:block;width:100%;height:100%;object-fit:contain;cursor:crosshair}
-#vkRemoteLoading{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:13px;pointer-events:none}
-#vkRemoteLoading[hidden]{display:none}
-.vk-remote-controls{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
-.vk-remote-controls input{flex:1 1 220px;min-width:160px;padding:10px;border:1px solid #ddd;border-radius:7px}
-.vk-remote-controls button{border:0;border-radius:7px;padding:10px 13px;background:#d5ff00;font-size:9px;font-weight:850;cursor:pointer}
-#vkRemoteFinish{background:#222;color:white}
-#vkRemoteMessage{font-size:11px;line-height:1.5;color:#777;margin-top:9px}
-#vkRemoteMessage[data-state=error]{color:#b33b2f}
-@media(max-width:650px){.vk-remote-dialog{padding:10px}.vk-remote-screen-wrap{aspect-ratio:4/3}.vk-remote-controls button{flex:1 1 30%}}
+/* v1.3 — Shadertoy-сцены рисуются в #customViz, как и Noisemaker */
+body.engine-viz.shader-mode #engineViz{display:none!important}
+body.engine-viz.shader-mode #customViz{display:block}
