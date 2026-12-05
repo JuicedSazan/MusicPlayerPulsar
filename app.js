@@ -235,11 +235,17 @@ async function ensureMilkdropLibrary(){
  if(milkdropLibrary||milkdropLibraryBusy)return milkdropLibrary;
  milkdropLibraryBusy=true;
  try{
-  const response=await fetch('./presets/milkdrop/index.json',{cache:'force-cache'});
+  const response=await fetch('./presets/milkdrop/index.json',{cache:'no-store'});
   if(!response.ok)throw new Error('HTTP '+response.status);
   const data=await response.json();
-  milkdropLibrary=(data.presets||[]).map(item=>({id:item.id,name:item.name||item.title,desc:'MilkDrop · '+Math.round((item.bytes||0)/1024)+' КБ'}));
-  vizModes.push(...milkdropLibrary);
+  if(!Array.isArray(data.presets))throw new Error('В манифесте отсутствует массив presets');
+  if(Number(data.count)!==data.presets.length)throw new Error('Количество пресетов в манифесте не совпадает с его count');
+  milkdropLibrary=data.presets.map(item=>{
+   if(!item?.id||!item?.file)throw new Error('У пресета отсутствует id или имя файла');
+   return {id:item.id,name:item.name||item.title||item.id,desc:'MilkDrop · '+Math.round((item.bytes||0)/1024)+' КБ'};
+  });
+  const knownIds=new Set(vizModes.map(item=>item.id));
+  vizModes.push(...milkdropLibrary.filter(item=>!knownIds.has(item.id)));
   renderVizOptions();
  }catch(error){
   const hint=$('vizHint');if(hint)hint.textContent='Не удалось загрузить MilkDrop-пресеты: '+error.message;
@@ -282,7 +288,7 @@ function toggleAutoCycle(){
 function renderVizOptions(){
  const host=$('vizOptions');host.innerHTML='';
  const cats=document.createElement('div');cats.className='viz-cats';
- VIZ_CATEGORIES.forEach(c=>{const cb=document.createElement('button');cb.type='button';cb.className='viz-cat'+(vizCategory===c.id?' active':'');cb.textContent=c.name;cb.dataset.cat=c.id;cb.onclick=()=>{vizCategory=c.id;localStorage.setItem('pulsarVizCat',c.id);renderVizOptions()};cats.appendChild(cb)});
+ VIZ_CATEGORIES.forEach(c=>{const cb=document.createElement('button');cb.type='button';cb.className='viz-cat'+(vizCategory===c.id?' active':'');cb.textContent=c.id==='milkdrop'&&milkdropLibrary?`${c.name} (${milkdropLibrary.length})`:c.name;cb.dataset.cat=c.id;cb.onclick=()=>{vizCategory=c.id;localStorage.setItem('pulsarVizCat',c.id);renderVizOptions()};cats.appendChild(cb)});
  host.appendChild(cats);
  if(!milkdropLibrary){ensureMilkdropLibrary()}
  if(vizCategory==='projectm'&&!projectmLibrary){ensureProjectmLibrary()}
