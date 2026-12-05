@@ -1030,8 +1030,10 @@ def api_stream(track_id, album_id):
         cache_writer = open(temp_filename, "wb")
     except Exception:
         cache_writer = None
+    cache_ok = cache_writer is not None
 
     def generate():
+        nonlocal cache_ok
         completed = False
         try:
             while True:
@@ -1039,8 +1041,11 @@ def api_stream(track_id, album_id):
                 if not chunk:
                     completed = True
                     break
-                if cache_writer is not None:
-                    cache_writer.write(chunk)
+                if cache_writer is not None and cache_ok:
+                    try:
+                        cache_writer.write(chunk)
+                    except Exception:
+                        cache_ok = False
                 yield chunk
         finally:
             try:
@@ -1052,7 +1057,7 @@ def api_stream(track_id, album_id):
                     cache_writer.close()
                 except Exception:
                     pass
-            if cache_writer is not None and completed:
+            if cache_writer is not None and completed and cache_ok:
                 try:
                     if temp_filename.stat().st_size >= 4096:
                         os.replace(temp_filename, filename)
