@@ -303,6 +303,7 @@ function updateVizUI(){
  document.body.classList.toggle('engine-viz',engineScene);
  document.body.classList.toggle('noisemaker-mode',previewViz.startsWith('noisemaker-')||previewViz.startsWith('nm-'));
  document.body.classList.toggle('shader-mode',previewViz.startsWith('st-'));
+ document.body.classList.toggle('pm-mode',previewViz.startsWith('pm-'));
  if(engineScene){setupAnalyser()}
  if(window.PulsarEngines)window.PulsarEngines.select(previewViz);
  if($('vizTitle'))$('vizTitle').textContent=v.name;

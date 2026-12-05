@@ -283,7 +283,7 @@ async function update(payload){
  if(loading)return;loading=true;
  try{
    if(String(selected).startsWith('pm-')){
-    await window.PulsarProjectM.render({mode:selected,canvas:$('engineViz'),width,height,analyser});
+    await window.PulsarProjectM.render({mode:selected,canvas:$('projectmViz'),width,height,analyser});
     return;
    }
    if(String(selected).startsWith('st-')){

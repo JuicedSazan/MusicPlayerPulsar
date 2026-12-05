@@ -551,3 +551,11 @@ body.engine-viz.shader-mode #customViz{display:block}
 .viz-random:hover{background:#f1f5fb;border-color:#9bbbe2}
 body[data-theme="dark"] .viz-random{background:#1a2a41;color:#d7e6fa;border-color:#355273}
 body[data-theme="dark"] .viz-random:hover{background:#223b59;border-color:#5288c6}
+
+
+/* v1.3 — projectM рисует в собственный канвас: у канваса может быть только один
+   WebGL-контекст, а Butterchurn/Shadertoy занимают #engineViz и #customViz. */
+#projectmViz{display:none;position:absolute;inset:0;width:100%;height:100%;border-radius:19px;overflow:hidden;background:#03040b}
+body.engine-viz.pm-mode #projectmViz{display:block}
+body.engine-viz.pm-mode #engineViz{display:none!important}
+body.engine-viz.pm-mode #customViz{display:none!important}
