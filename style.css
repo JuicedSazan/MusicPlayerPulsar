@@ -546,3 +546,8 @@ body[data-theme="dark"] .viz-filter{background:#1a2a41;border-color:#355273;colo
 /* v1.3 — Shadertoy-сцены рисуются в #customViz, как и Noisemaker */
 body.engine-viz.shader-mode #engineViz{display:none!important}
 body.engine-viz.shader-mode #customViz{display:block}
+/* v1.3 — кнопка «Случайный» и автосмена визуализаторов */
+.viz-random{padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:transparent;color:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
+.viz-random:hover{background:#f1f5fb;border-color:#9bbbe2}
+body[data-theme="dark"] .viz-random{background:#1a2a41;color:#d7e6fa;border-color:#355273}
+body[data-theme="dark"] .viz-random:hover{background:#223b59;border-color:#5288c6}

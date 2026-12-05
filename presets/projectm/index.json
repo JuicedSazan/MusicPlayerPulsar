@@ -1,0 +1,126 @@
+{
+ "source": "projectM-visualizer/presets-milkdrop-original (MilkDrop, original release pack)",
+ "count": 20,
+ "presets": [
+  {
+   "id": "pm-01",
+   "name": "Aderrasi + Geiss - Airhandler (Kali Mix) - Painterly Kaleidoscope 2",
+   "file": "pm-01.milk",
+   "bytes": 5687
+  },
+  {
+   "id": "pm-02",
+   "name": "Aderrasi + Flexi - Airhandler (Last Breath - Calm) [moebius morbid vision edit]",
+   "file": "pm-02.milk",
+   "bytes": 8102
+  },
+  {
+   "id": "pm-03",
+   "name": "Aderrasi - Bitterfeld (Crystal Border Mix)",
+   "file": "pm-03.milk",
+   "bytes": 2027
+  },
+  {
+   "id": "pm-04",
+   "name": "Eo.S. + Geiss - glowsticks v2 02 (Relief Mix)",
+   "file": "pm-04.milk",
+   "bytes": 15072
+  },
+  {
+   "id": "pm-05",
+   "name": "Eo.S. + Geiss - glowsticks v2 03 music shifter edit b (water mix)",
+   "file": "pm-05.milk",
+   "bytes": 16465
+  },
+  {
+   "id": "pm-06",
+   "name": "Eo.S. - glowsticks v2 03 music shifter edit b",
+   "file": "pm-06.milk",
+   "bytes": 15641
+  },
+  {
+   "id": "pm-07",
+   "name": "Eo.S. + Zylot - skylight (Stained Glass Majesty mix)",
+   "file": "pm-07.milk",
+   "bytes": 7198
+  },
+  {
+   "id": "pm-08",
+   "name": "Flexi + Rovastar - landing on Fractopia",
+   "file": "pm-08.milk",
+   "bytes": 9757
+  },
+  {
+   "id": "pm-09",
+   "name": "Flexi + Rovastar - postcard from Fractopia",
+   "file": "pm-09.milk",
+   "bytes": 15861
+  },
+  {
+   "id": "pm-10",
+   "name": "Flexi + fiShbRaiN - witchcraft [complex terraforming - fiddling twists in the fabric of sp",
+   "file": "pm-10.milk",
+   "bytes": 16784
+  },
+  {
+   "id": "pm-11",
+   "name": "Flexi + fiShbRaiN - operation fatcap II",
+   "file": "pm-11.milk",
+   "bytes": 15918
+  },
+  {
+   "id": "pm-12",
+   "name": "Flexi - intensive shader fractal [suksma comp shader mix]",
+   "file": "pm-12.milk",
+   "bytes": 18331
+  },
+  {
+   "id": "pm-13",
+   "name": "Flexi, Phat, Zylot + Eo.S - work with lines of code",
+   "file": "pm-13.milk",
+   "bytes": 14990
+  },
+  {
+   "id": "pm-14",
+   "name": "3dRaGoNs & Unchained - Dragon Science",
+   "file": "pm-14.milk",
+   "bytes": 3671
+  },
+  {
+   "id": "pm-15",
+   "name": "Illusion & Unchained - New Strategy",
+   "file": "pm-15.milk",
+   "bytes": 3951
+  },
+  {
+   "id": "pm-16",
+   "name": "martin + suksma + fed + goody and others - blarfff [Zebra puke mash-up by Stahlregen]",
+   "file": "pm-16.milk",
+   "bytes": 8127
+  },
+  {
+   "name": "Flexi - mindblob [shiny mix]",
+   "bytes": 13709,
+   "id": "pm-17",
+   "file": "pm-17.milk"
+  },
+  {
+   "id": "pm-18",
+   "name": "Flexi - mindblob 2.0 [stahlregens glass texture garden mix]",
+   "file": "pm-18.milk",
+   "bytes": 15512
+  },
+  {
+   "id": "pm-19",
+   "name": "shifter - dark tides (eo.s+phat_whisps of doom mix)",
+   "file": "pm-19.milk",
+   "bytes": 12053
+  },
+  {
+   "id": "pm-20",
+   "name": "Rovastar & Unchained - Unified Drag 2 (Ghostly Vision Mix)",
+   "file": "pm-20.milk",
+   "bytes": 7526
+  }
+ ]
+}

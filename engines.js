@@ -278,10 +278,14 @@ function drawNoisemakerVisual(mode, payload){
  }
 }
 async function update(payload){
- if(!selected||selected==='vinyl'||(!isNoisemakerScene(selected)&&!isMilkdropScene(selected)&&!String(selected).startsWith('st-')))return;
+ if(!selected||selected==='vinyl'||(!isNoisemakerScene(selected)&&!isMilkdropScene(selected)&&!String(selected).startsWith('st-')&&!String(selected).startsWith('pm-')))return;
  const {ctx,source,analyser,width,height}=payload;
  if(loading)return;loading=true;
  try{
+   if(String(selected).startsWith('pm-')){
+    await window.PulsarProjectM.render({mode:selected,canvas:$('engineViz'),width,height,analyser});
+    return;
+   }
    if(String(selected).startsWith('st-')){
     window.__pulsarShaderMode=selected;
     const shaderCanvas=$('customViz');

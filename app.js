@@ -49,7 +49,8 @@ const vizModes=[
 const VIZ_CATEGORIES=[
  {id:'analog',name:'Аналог',matches:id=>['vinyl','scope','signal','radial','peaks','blob','circle','tunnel','dots','glow','waves'].includes(id)},
  {id:'fx',name:'Графика',matches:id=>id.startsWith('fx-')},
- {id:'milkdrop',name:'MilkDrop (15)',matches:id=>id.startsWith('md-')},
+ {id:'milkdrop',name:'MilkDrop',matches:id=>id.startsWith('md-')},
+ {id:'projectm',name:'projectM (WASM)',matches:id=>id.startsWith('pm-')},
  {id:'shader',name:'Шейдеры Noisemaker',matches:id=>id.startsWith('noisemaker-')||id.startsWith('nm-')},
  {id:'shadertoy',name:'Shadertoy',matches:id=>id.startsWith('st-')},
  {id:'all',name:'Все',matches:()=>true},
@@ -58,7 +59,7 @@ function vizCategories(id){return VIZ_CATEGORIES.filter(c=>c.matches(id)).map(c=
 const savedVizCat=localStorage.getItem('pulsarVizCat')||'all'; let vizCategory=VIZ_CATEGORIES.some(c=>c.id===savedVizCat)?savedVizCat:'all';
 const savedViz=localStorage.getItem('pulsarViz')||'vinyl'; let selectedViz=vizModes.some(v=>v.id===savedViz)?savedViz:'vinyl', previewViz=selectedViz, choosingViz=false, vizFrame=0;
 function currentViz(){return vizModes.find(v=>v.id===previewViz)||vizModes[0]}
-const isEngineScene=id=>/^(butterchurn-|noisemaker-|nm-|md-|st-)/.test(String(id));
+const isEngineScene=id=>/^(butterchurn-|noisemaker-|nm-|md-|st-|pm-)/.test(String(id));
 function draw(){
  const c=$('viz'); if(!c){raf=requestAnimationFrame(draw);return}
  const dpr=Math.min(window.devicePixelRatio||1,2), cw=Math.max(1,c.clientWidth), ch=Math.max(1,c.clientHeight);
@@ -246,11 +247,45 @@ async function ensureMilkdropLibrary(){
  return milkdropLibrary;
 }
 ensureMilkdropLibrary();
+let projectmLibrary=null, projectmLibraryBusy=false;
+async function ensureProjectmLibrary(){
+ if(projectmLibrary||projectmLibraryBusy)return projectmLibrary;
+ projectmLibraryBusy=true;
+ try{
+  const list=await window.PulsarProjectM.listPresets();
+  projectmLibrary=list;
+  vizModes.push(...list);
+  renderVizOptions();
+ }catch(error){
+  const hint=$('vizHint');if(hint)hint.textContent='Не удалось загрузить projectM-пресеты: '+error.message;
+ }finally{projectmLibraryBusy=false}
+ return projectmLibrary;
+}
+function randomViz(){
+ const pool=vizModes.filter(v=>v.id!=='vinyl');
+ if(!pool.length)return;
+ const pick=pool[Math.floor(Math.random()*pool.length)];
+ previewViz=pick.id;commitViz();
+ msg('Визуализатор «'+pick.name+'» выбран.','success');
+}
+let vizAutoCycle=null;
+function toggleAutoCycle(){
+ const button=$('vizRandom');
+ if(vizAutoCycle){
+  clearInterval(vizAutoCycle);vizAutoCycle=null;if(button)button.textContent='⏭ Случайный';
+  return;
+ }
+ randomViz();
+ vizAutoCycle=setInterval(randomViz,15000);
+ if(button)button.textContent='⏹ Стоп';
+}
 function renderVizOptions(){
  const host=$('vizOptions');host.innerHTML='';
  const cats=document.createElement('div');cats.className='viz-cats';
  VIZ_CATEGORIES.forEach(c=>{const cb=document.createElement('button');cb.type='button';cb.className='viz-cat'+(vizCategory===c.id?' active':'');cb.textContent=c.name;cb.dataset.cat=c.id;cb.onclick=()=>{vizCategory=c.id;localStorage.setItem('pulsarVizCat',c.id);renderVizOptions()};cats.appendChild(cb)});
  host.appendChild(cats);
+ if(!milkdropLibrary){ensureMilkdropLibrary()}
+ if(vizCategory==='projectm'&&!projectmLibrary){ensureProjectmLibrary()}
  const visible=vizModes.filter(v=>VIZ_CATEGORIES.find(c=>c.id===vizCategory)?.matches(v.id));
  visible.forEach(v=>{const b=document.createElement('button');b.type='button';b.className='viz-option';b.dataset.viz=v.id;b.setAttribute('role','option');b.title=v.desc||'';b.textContent=v.name;b.setAttribute('aria-selected',String(v.id===selectedViz));b.onclick=()=>{previewViz=v.id;commitViz()};host.appendChild(b)});
  if(!visible.length){const note=document.createElement('div');note.className='viz-empty';note.textContent='Загружаю MilkDrop-пресеты…';host.appendChild(note)}
